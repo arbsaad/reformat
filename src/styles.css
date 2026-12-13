@@ -1144,3 +1144,8 @@ kbd {
 .archive-summary-stacked > div { border-right: 0; border-bottom: 1px solid var(--line); }
 .archive-summary-stacked > div:nth-child(odd) { border-right: 1px solid var(--line); }
 .archive-summary-stacked > div:nth-last-child(-n+2) { border-bottom: 0; }
+
+/* ---------- documents ---------- */
+.docs-page .source-icon, .docs-page .archive-empty-art { background: var(--blue-soft); color: var(--blue); }
+.docs-page .format-option.is-active { border-color: var(--blue); background: var(--blue-soft); }
+.docs-page .format-option svg { color: var(--blue); }

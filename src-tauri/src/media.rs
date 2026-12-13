@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 use tauri::AppHandle;
@@ -63,7 +64,11 @@ fn probe_one(path: &str) -> ImageProbe {
             let mut thumb = None;
             let mut shown_w = width;
             let mut shown_h = height;
-            if width as u64 * height as u64 <= MAX_THUMB_PIXELS {
+            if !rust_codec(path) {
+                thumb = decode_native(path, Some(440))
+                    .ok()
+                    .and_then(|image| make_thumbnail(&image));
+            } else if width as u64 * height as u64 <= MAX_THUMB_PIXELS {
                 if let Ok(image) = decode_image(path) {
                     shown_w = image.width();
                     shown_h = image.height();
@@ -112,24 +117,10 @@ fn inspect_dimensions(path: &str) -> Result<(u32, u32), String> {
         .map_err(|_| format!("Couldn't open {}.", display_name(path)))?
         .with_guessed_format()
         .map_err(|_| format!("Couldn't read the image header for {}.", display_name(path)))?;
-    let format = reader.format().ok_or_else(|| {
-        format!(
-            "{} isn't a recognizable image. Use JPG, PNG, or WebP.",
-            display_name(path)
-        )
-    })?;
-    if !matches!(
-        format,
-        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP
-    ) {
-        return Err(format!(
-            "{} is {}. Reformat supports JPG, PNG, and WebP images.",
-            display_name(path),
-            format
-                .extensions_str()
-                .first()
-                .unwrap_or(&"an unsupported format")
-        ));
+    if !is_rust_format(reader.format()) {
+        let (width, height) = native_dimensions(path)?;
+        validate_dimensions(width, height, path)?;
+        return Ok((width, height));
     }
     let (width, height) = reader
         .into_dimensions()
@@ -160,6 +151,13 @@ fn decode_image(path: &str) -> Result<DynamicImage, String> {
         .map_err(|_| format!("Couldn't open {}.", display_name(path)))?
         .with_guessed_format()
         .map_err(|_| format!("Couldn't read the image header for {}.", display_name(path)))?;
+    if !is_rust_format(reader.format()) {
+        let (width, height) = native_dimensions(path)?;
+        validate_dimensions(width, height, path)?;
+        let image = decode_native(path, None)?;
+        validate_dimensions(image.width(), image.height(), path)?;
+        return Ok(image);
+    }
     let mut decoder = reader
         .into_decoder()
         .map_err(|_| format!("The image data in {} is damaged.", display_name(path)))?;
@@ -173,6 +171,82 @@ fn decode_image(path: &str) -> Result<DynamicImage, String> {
     image.apply_orientation(orientation);
     validate_dimensions(image.width(), image.height(), path)?;
     Ok(image)
+}
+
+/// JPG, PNG and WebP are decoded in Rust; every other format (HEIC, AVIF, TIFF,
+/// BMP, GIF, camera RAW…) is handed to macOS ImageIO through the helper.
+fn is_rust_format(format: Option<ImageFormat>) -> bool {
+    matches!(
+        format,
+        Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)
+    )
+}
+
+fn rust_codec(path: &str) -> bool {
+    ImageReader::open(path)
+        .ok()
+        .and_then(|reader| reader.with_guessed_format().ok())
+        .is_some_and(|reader| is_rust_format(reader.format()))
+}
+
+fn run_native(args: &[&str], failure: &str) -> Result<String, String> {
+    let mut command = Command::new(crate::video::helper_path()?);
+    command.args(args);
+    let output = crate::video::run_probe_helper(&mut command)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if detail.is_empty() {
+            failure.to_string()
+        } else {
+            detail
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn native_dimensions(path: &str) -> Result<(u32, u32), String> {
+    let failure = format!("{} isn't an image Reformat can open.", display_name(path));
+    let json = run_native(&["--mode", "image-info", "--input", path], &failure)?;
+    let value: serde_json::Value =
+        serde_json::from_str(json.trim()).map_err(|_| failure.clone())?;
+    let side = |key: &str| value.get(key).and_then(|v| v.as_u64()).map(|v| v as u32);
+    match (side("width"), side("height")) {
+        (Some(width), Some(height)) => Ok((width, height)),
+        _ => Err(failure),
+    }
+}
+
+/// Decode through ImageIO into an oriented sRGB PNG, optionally downscaled so
+/// its longest side is at most `max_side`.
+fn decode_native(path: &str, max_side: Option<u32>) -> Result<DynamicImage, String> {
+    let temp = TempBuilder::new()
+        .prefix(".reformat-")
+        .suffix(".png")
+        .tempfile()
+        .map_err(|e| format!("Couldn't create a temporary file: {e}"))?;
+    let output = temp.path().to_string_lossy().into_owned();
+    let max_side = max_side.map(|side| side.to_string()).unwrap_or_default();
+    let mut args = vec![
+        "--mode",
+        "image-decode",
+        "--input",
+        path,
+        "--output",
+        &output,
+    ];
+    if !max_side.is_empty() {
+        args.extend(["--max-size", max_side.as_str()]);
+    }
+    run_native(
+        &args,
+        &format!("The image data in {} is damaged.", display_name(path)),
+    )?;
+    image::open(temp.path()).map_err(|_| {
+        format!(
+            "The image data in {} is damaged or incomplete.",
+            display_name(path)
+        )
+    })
 }
 
 pub(crate) fn flatten_on_white(image: &DynamicImage) -> image::RgbImage {
@@ -224,6 +298,9 @@ fn normalize_format(raw: &str) -> Result<(&'static str, &'static str), String> {
         "jpeg" | "jpg" => Ok(("jpeg", "jpg")),
         "png" => Ok(("png", "png")),
         "webp" => Ok(("webp", "webp")),
+        "heic" => Ok(("heic", "heic")),
+        "avif" => Ok(("avif", "avif")),
+        "tiff" | "tif" => Ok(("tiff", "tiff")),
         other => Err(format!("Unsupported output format: {other}")),
     }
 }
@@ -321,6 +398,7 @@ fn encode_to_temp(
         .suffix(".part")
         .tempfile_in(dir)
         .map_err(|e| format!("Couldn't create a temporary file: {e}"))?;
+    let temp_path = temp.path().to_string_lossy().into_owned();
     {
         let writer = temp.as_file_mut();
         match format {
@@ -358,6 +436,42 @@ fn encode_to_temp(
                     .write_all(&memory)
                     .map_err(|e| format!("Couldn't write the WebP: {e}"))?;
             }
+            "heic" | "avif" | "tiff" => {
+                // ImageIO writes these formats; hand the helper a lossless PNG.
+                let png = TempBuilder::new()
+                    .prefix(".reformat-")
+                    .suffix(".png")
+                    .tempfile()
+                    .map_err(|e| format!("Couldn't create a temporary file: {e}"))?;
+                let rgba = image.to_rgba8();
+                PngEncoder::new_with_quality(
+                    png.as_file(),
+                    CompressionType::Fast,
+                    FilterType::Adaptive,
+                )
+                .write_image(
+                    rgba.as_raw(),
+                    rgba.width(),
+                    rgba.height(),
+                    ExtendedColorType::Rgba8,
+                )
+                .map_err(|e| format!("Couldn't prepare the image: {e}"))?;
+                run_native(
+                    &[
+                        "--mode",
+                        "image-encode",
+                        "--input",
+                        &png.path().to_string_lossy(),
+                        "--output",
+                        &temp_path,
+                        "--format",
+                        format,
+                        "--quality",
+                        &quality.clamp(1, 100).to_string(),
+                    ],
+                    &format!("Couldn't encode the {}.", format.to_ascii_uppercase()),
+                )?;
+            }
             other => return Err(format!("Unsupported output format: {other}")),
         }
         writer
@@ -367,11 +481,10 @@ fn encode_to_temp(
     if cancelled(token) {
         return Err("Cancelled".to_string());
     }
-    let persisted = temp
-        .persist_noclobber(target)
+    temp.persist_noclobber(target)
         .map_err(|e| format!("Couldn't save {}: {}", target.display(), e.error))?;
-    let bytes = persisted
-        .metadata()
+    // Measure the path: ImageIO may replace the temp file instead of writing through our handle.
+    let bytes = fs::metadata(target)
         .map_err(|e| format!("Couldn't inspect the saved file: {e}"))?
         .len();
     Ok(bytes)
@@ -556,6 +669,48 @@ mod tests {
     fn oversized_dimensions_are_rejected() {
         let error = validate_dimensions(20_000, 20_000, "huge.png").unwrap_err();
         assert!(error.contains("too large"));
+    }
+
+    #[test]
+    fn imageio_formats_convert_both_ways() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("photo.png");
+        write_sample(&input);
+        let convert = |input: &Path, format: &str| {
+            let request = ConvertRequest {
+                job_id: format!("imageio-{format}"),
+                inputs: vec![input.to_string_lossy().into_owned()],
+                output_dir: Some(dir.path().to_string_lossy().into_owned()),
+                format: format.into(),
+                quality: 70,
+                mode: "none".into(),
+                width: None,
+                height: None,
+                allow_upscale: false,
+                template: "{name}-{format}".into(),
+            };
+            let outcome = run_convert(None, Arc::new(AtomicBool::new(false)), request).unwrap();
+            assert!(outcome.errors.is_empty(), "{format}: {:?}", outcome.errors);
+            outcome.outputs[0].clone()
+        };
+        for format in ["heic", "avif", "tiff"] {
+            let output = convert(&input, format);
+            assert_eq!(output.name, format!("photo-{format}.{format}"));
+            assert!(output.bytes > 0);
+            // …and back in: ImageIO formats are accepted as inputs too.
+            let probe = probe_one(&output.path);
+            assert_eq!(
+                (probe.width, probe.height),
+                (Some(40), Some(30)),
+                "{format}"
+            );
+            assert!(probe.thumbnail.is_some());
+            let back = convert(Path::new(&output.path), "jpeg");
+            assert_eq!((back.width, back.height), (Some(40), Some(30)));
+        }
+        let junk = dir.path().join("junk.heic");
+        std::fs::write(&junk, b"not an image").unwrap();
+        assert!(probe_one(&junk.to_string_lossy()).error.is_some());
     }
 
     #[test]

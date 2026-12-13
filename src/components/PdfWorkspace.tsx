@@ -404,7 +404,7 @@ function ImageToPdfPanel() {
               kind="image"
               onBrowse={() => void choosePdfImages()}
               customTitle="Drop images to assemble"
-              customSubtitle="JPG, PNG, and WebP become one polished PDF, in queue order."
+              customSubtitle="JPG, PNG, WebP, HEIC and more become one polished PDF, in queue order."
             />
             <PdfHelpCard mode="topdf" />
           </>

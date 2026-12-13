@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useWorkbench } from "../store/workbench";
 import {
+  formatLabel,
   humanBytes,
   IMAGE_PRESETS,
   renderImageName,
@@ -212,7 +213,10 @@ function FormatButtons() {
   const formats = [
     { id: "jpeg" as const, label: "JPG", note: "Universal" },
     { id: "png" as const, label: "PNG", note: "Lossless" },
-    { id: "webp" as const, label: "WebP", note: "Smallest" },
+    { id: "webp" as const, label: "WebP", note: "Web-friendly" },
+    { id: "heic" as const, label: "HEIC", note: "Apple photos" },
+    { id: "avif" as const, label: "AVIF", note: "Smallest" },
+    { id: "tiff" as const, label: "TIFF", note: "Print, lossless" },
   ];
   return (
     <div className="format-grid">
@@ -235,13 +239,14 @@ function FormatButtons() {
 
 function QualitySlider() {
   const { imageSettings, updateImageSettings, isImageBusy } = useWorkbench();
-  const disabled = isImageBusy || imageSettings.format === "png";
+  const lossless = imageSettings.format === "png" || imageSettings.format === "tiff";
+  const disabled = isImageBusy || lossless;
   const fill = ((imageSettings.quality - 30) / 70) * 100;
   return (
     <div className={`quality-row ${disabled ? "is-disabled" : ""}`}>
       <div className="label-row">
         <span className="field-label">Quality</span>
-        <span className="quality-value">{imageSettings.format === "png" ? "Lossless" : imageSettings.quality}</span>
+        <span className="quality-value">{lossless ? "Lossless" : imageSettings.quality}</span>
       </div>
       <input
         className="range"
@@ -257,11 +262,11 @@ function QualitySlider() {
       />
       <div className="range-labels"><span>Smaller</span><span>Sharper</span></div>
       <p className="field-note">
-        {imageSettings.format === "png"
-          ? "PNG is always lossless. Quality is handled by its encoder."
+        {lossless
+          ? `${formatLabel(imageSettings.format)} is always lossless. Quality is handled by its encoder.`
           : imageSettings.format === "jpeg"
             ? "A good default is 80–85. Transparency turns white in JPG."
-            : "WebP keeps transparency and stays small. 80–85 is a safe default."}
+            : `${formatLabel(imageSettings.format)} keeps transparency and stays small. 70–85 is a safe default.`}
       </p>
     </div>
   );
@@ -498,7 +503,7 @@ function OutputRecipe() {
               <div className="summary-arrow"><ArrowRight size={15} /></div>
               <div>
                 <span className="summary-number">{target ? `${target.width}×${target.height}` : "—"}</span>
-                <span className="summary-label">{imageSettings.format === "jpeg" ? "JPG" : imageSettings.format.toUpperCase()}</span>
+                <span className="summary-label">{formatLabel(imageSettings.format)}</span>
               </div>
             </div>
             <button className="primary-button" disabled={!canConvert} onClick={() => void convertSelectedImages()}>
@@ -545,7 +550,7 @@ export function ImageWorkspace() {
                 grow
                 onBrowse={() => void chooseImages()}
                 customTitle="Drop your photos here"
-                customSubtitle="JPG, PNG, or WebP. Pick a recipe on the right and let the whole batch run."
+                customSubtitle="JPG, PNG, WebP, HEIC, AVIF, TIFF, RAW and more. Pick a recipe on the right and let the whole batch run."
               />
             )}
             <QueueCard />

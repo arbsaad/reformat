@@ -1,6 +1,7 @@
 import {
   Archive,
   Clapperboard,
+  FileSpreadsheet,
   FileText,
   History,
   Images,
@@ -9,7 +10,7 @@ import {
 
 export const APP_VERSION = "1.1.0";
 
-export type ToolId = "images" | "pdf" | "video" | "archives" | "activity";
+export type ToolId = "images" | "pdf" | "video" | "archives" | "documents" | "activity";
 
 export interface ToolMeta {
   id: ToolId;
@@ -47,6 +48,13 @@ export const TOOLS: ToolMeta[] = [
     description: "Zip & unpack files",
     icon: Archive,
     accent: "amber",
+  },
+  {
+    id: "documents",
+    label: "Documents",
+    description: "Docs & spreadsheets",
+    icon: FileSpreadsheet,
+    accent: "blue",
   },
   {
     id: "activity",

@@ -68,7 +68,7 @@ const FORMATS: FormatOption[] = [
   { id: "xz", label: "XZ", ext: "xz", canPassword: false, singleFile: true, note: "One file" },
 ];
 
-const EXTRACT_FORMATS = ".zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .gz, .bz2, .xz, .rar";
+const EXTRACT_FORMATS = ".zip, .7z, .tar, .tar.gz, .tar.bz2, .tar.xz, .gz, .bz2, .xz, .rar, .iso, .cpio, .pkg";
 
 function formatOption(id: string): FormatOption {
   return FORMATS.find((format) => format.id === id) ?? FORMATS[0];
@@ -355,7 +355,7 @@ export function ArchiveWorkspace() {
     }
     const archive = pendingDrop.paths.find(isArchivePath);
     if (archive) void loadArchive(archive);
-    else if (pendingDrop.paths.length) pushToast({ kind: "error", title: "That isn't an archive", detail: "Choose a ZIP, 7Z, TAR, GZIP, BZIP2, XZ, or RAR file." });
+    else if (pendingDrop.paths.length) pushToast({ kind: "error", title: "That isn't an archive", detail: "Choose a ZIP, 7Z, TAR, GZIP, BZIP2, XZ, RAR, ISO, CPIO, or PKG file." });
   }, [addSources, clearPendingDrop, loadArchive, mode, pendingDrop, pushToast]);
 
   useEffect(() => {
@@ -615,7 +615,7 @@ export function ArchiveWorkspace() {
                 </div>
                 <div className="format-notes">
                   <span><ShieldCheck size={13} /> Password protection is available for ZIP and 7Z.</span>
-                  <span>RAR creation isn't supported.</span>
+                  <span>RAR, ISO, CPIO and PKG can be unpacked, not created.</span>
                 </div>
                 <div className="archive-options">
                   {createFormat === "7z" ? (

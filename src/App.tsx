@@ -7,6 +7,7 @@ import { ImageWorkspace } from "./components/ImageWorkspace";
 import { PdfWorkspace } from "./components/PdfWorkspace";
 import { VideoWorkspace } from "./components/VideoWorkspace";
 import { ArchiveWorkspace } from "./components/ArchiveWorkspace";
+import { DocumentsWorkspace } from "./components/DocumentsWorkspace";
 import { ActivityView } from "./components/ActivityView";
 import { CommandPalette } from "./components/CommandPalette";
 import { SettingsDialog, type Density } from "./components/SettingsDialog";
@@ -55,7 +56,7 @@ function Shell() {
           if (pdfMode === "topdf") void choosePdfImages();
           else if (pdfMode === "export") window.dispatchEvent(new CustomEvent("reformat:pick", { detail: "pdf-export" }));
           else void choosePdfsForMode(pdfMode);
-        } else if (view === "video" || view === "archives") {
+        } else if (view === "video" || view === "archives" || view === "documents") {
           window.dispatchEvent(new CustomEvent("reformat:pick", { detail: view }));
         }
         return;
@@ -107,6 +108,9 @@ function Shell() {
           </section>
           <section className="view" hidden={view !== "archives"} aria-label="Archive tools">
             <ArchiveWorkspace />
+          </section>
+          <section className="view" hidden={view !== "documents"} aria-label="Documents and spreadsheets">
+            <DocumentsWorkspace />
           </section>
           {view === "activity" && (
             <section className="view" aria-label="Recent work">
