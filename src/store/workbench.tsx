@@ -31,6 +31,8 @@ import {
   formatExtension,
   humanBytes,
   isArchivePath,
+  isDocumentPath,
+  isSheetPath,
   isImagePath,
   isPdfPath,
   isVideoPath,
@@ -79,7 +81,7 @@ export const PDF_MODE_META: Record<
   organize: {
     label: "Organize",
     eyebrow: "REORDER",
-    description: "See every page and put it in its place.",
+    description: "Reorder, rotate, or remove pages, then save a clean copy."
   },
   topdf: {
     label: "Image → PDF",
@@ -89,7 +91,7 @@ export const PDF_MODE_META: Record<
   export: {
     label: "Export PDF",
     eyebrow: "CONVERT",
-    description: "Turn a text-based PDF into an editable Word file or plain text.",
+    description: "Turn a PDF into an editable Word file, plain text, or page images.",
   },
   compress: {
     label: "Compress",
@@ -157,7 +159,7 @@ interface WorkbenchValue {
   clearPdfImages: () => void;
   mergeSelectedPdfs: (fileName: string) => Promise<void>;
   splitSelectedPdf: (options: { mode: "every" | "ranges"; ranges: string }) => Promise<void>;
-  saveOrganizedPdf: (order: number[], fileName: string) => Promise<void>;
+  saveOrganizedPdf: (order: number[], rotations: number[], fileName: string) => Promise<void>;
   compressSelectedPdf: (fileName: string, stripMetadata: boolean) => Promise<void>;
   buildPdfFromImages: (options: {
     fileName: string;
@@ -570,7 +572,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       pushToast({
         kind: "error",
         title: "No convertible images",
-        detail: "Add a JPG, PNG, or WebP — or remove the files that couldn't be read.",
+        detail: "Add a JPG, PNG, WebP, HEIC, TIFF or RAW photo — or remove the files that couldn't be read.",
       });
       return;
     }
@@ -688,7 +690,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         pushToast({
           kind: "info",
           title: "Image → PDF takes images",
-          detail: "Drop JPG, PNG, or WebP files here, or switch to another PDF tool.",
+          detail: "Drop image files here, or switch to another PDF tool.",
         });
         return;
       }
@@ -868,11 +870,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   );
 
   const saveOrganizedPdf = useCallback(
-    async (order: number[], fileName: string) => {
+    async (order: number[], rotations: number[], fileName: string) => {
       if (isPdfBusy || !organizeFile || organizeFile.status === "error") return;
       const outcome = await runTrackedJob({
         tool: "pdf-organize",
-        title: "Reorder PDF",
+        title: "Organize PDF",
         total: 1,
         view: "pdf",
         execute: (jobId) =>
@@ -882,6 +884,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
             outputDir: pdfOutputDir,
             fileName,
             order,
+            rotations,
           }),
       });
       if (!outcome) return;
@@ -894,7 +897,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         );
         pushToast({
           kind: "success",
-          title: "Page order saved",
+          title: "Organized copy saved",
           detail: `${outcome.outputs[0].pages} pages · ${humanBytes(outcome.outputs[0].bytes)}`,
           revealPath: outcome.outputs[0].path,
         });
@@ -949,7 +952,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       if (isPdfBusy) return;
       const inputs = pdfImages.filter((item) => item.status !== "error");
       if (!inputs.length) {
-        pushToast({ kind: "error", title: "Add some images first", detail: "JPG, PNG, and WebP stay local." });
+        pushToast({ kind: "error", title: "Add some images first", detail: "JPG, PNG, WebP, HEIC and more stay local." });
         return;
       }
       const outcome = await runTrackedJob({
@@ -1003,7 +1006,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const handleDropPaths = useCallback(
     async (paths: string[]) => {
-      if (view === "archives" || view === "video") {
+      if (view === "archives" || view === "video" || view === "documents") {
         setPendingDrop({ target: view, paths });
         return;
       }
@@ -1015,6 +1018,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const pdfs = paths.filter(isPdfPath);
       const videos = paths.filter(isVideoPath);
       const archives = paths.filter(isArchivePath);
+      const documents = paths.filter((path) => isDocumentPath(path) || isSheetPath(path));
+      if (documents.length === paths.length) {
+        setPendingDrop({ target: "documents", paths: documents });
+        setView("documents");
+        return;
+      }
       const extras = paths.filter(
         (path) => !isImagePath(path) && !isPdfPath(path) && !isVideoPath(path) && !isArchivePath(path),
       );
@@ -1032,7 +1041,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         pushToast({
           kind: "info",
           title: `${extras.length} ${extras.length === 1 ? "file wasn't" : "files weren't"} added`,
-          detail: "Reformat handles images, PDFs, video and archives. Drop one kind at a time.",
+          detail: "Drop one kind of file at a time. Documents and spreadsheets go to the Documents tool.",
         });
       }
       if (videos.length || archives.length) {

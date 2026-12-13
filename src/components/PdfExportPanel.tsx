@@ -5,6 +5,7 @@ import {
   FileDown,
   FileText,
   FolderOpen,
+  Image as ImageIcon,
   LoaderCircle,
   Lock,
   RefreshCw,
@@ -18,7 +19,19 @@ import { usePersistentState } from "../hooks/usePersistentState";
 import type { JobOutcome, PdfInfo } from "../lib/types";
 import { DestinationPicker, DropZone, PrivacyNote, SectionLabel } from "./ui";
 
-type ExportFormat = "docx" | "txt";
+type ExportFormat = "docx" | "txt" | "png" | "jpg";
+
+const FORMATS: { id: ExportFormat; label: string; note: string; done: string; icon: typeof FileText }[] = [
+  { id: "docx", label: "Word document", note: ".docx · easy to edit", done: "Word", icon: FileText },
+  { id: "txt", label: "Plain text", note: ".txt · universal", done: "text", icon: FileDown },
+  { id: "png", label: "PNG images", note: "one per page · sharp", done: "PNG images", icon: ImageIcon },
+  { id: "jpg", label: "JPG images", note: "one per page · small", done: "JPG images", icon: ImageIcon },
+];
+const RESOLUTIONS = [
+  { dpi: 72, label: "Screen" },
+  { dpi: 150, label: "Standard" },
+  { dpi: 300, label: "Print" },
+];
 
 export function PdfExportPanel() {
   const {
@@ -38,6 +51,9 @@ export function PdfExportPanel() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [format, setFormat] = useState<ExportFormat>("docx");
+  const [dpi, setDpi] = usePersistentState("reformat.pdf-export-dpi.v1", 150);
+  const meta = FORMATS.find((item) => item.id === format) ?? FORMATS[0];
+  const isImage = format === "png" || format === "jpg";
   const [rangeMode, setRangeMode] = useState<"all" | "custom">("all");
   const [ranges, setRanges] = useState("1-3");
   const [fileName, setFileName] = usePersistentState("reformat.pdf-export-name.v1", "document");
@@ -98,7 +114,7 @@ export function PdfExportPanel() {
     const id = uid();
     setJobId(id);
     setOutcome(null);
-    startExternalJob({ id, tool: "pdf-export", title: "Exporting PDF", total: 1, view: "pdf" });
+    startExternalJob({ id, tool: "pdf-export", title: "Exporting PDF", total: isImage ? source.pages : 1, view: "pdf" });
     try {
       const result = await exportPdfDocument({
         jobId: id,
@@ -107,6 +123,7 @@ export function PdfExportPanel() {
         fileName: `${fileName || source.name.replace(/\.pdf$/i, "document")}.${format}`,
         format,
         ranges: rangeMode === "custom" ? ranges : null,
+        dpi: isImage ? dpi : undefined,
       });
       finishExternalJob(id);
       setJobId(null);
@@ -120,7 +137,7 @@ export function PdfExportPanel() {
       recordActivity({
         tool: "pdf-export",
         title: "Export PDF",
-        detail: result.errors.length ? result.errors[0].message : `Exported as ${format === "docx" ? "Word" : "text"}`,
+        detail: result.errors.length ? result.errors[0].message : `Exported as ${meta.done}`,
         status: result.errors.length ? "failed" : "success",
         outputs: result.outputs,
         errors: result.errors,
@@ -128,8 +145,10 @@ export function PdfExportPanel() {
       if (output) {
         pushToast({
           kind: "success",
-          title: format === "docx" ? "Word document ready" : "Text file ready",
-          detail: `${output.name} · ${humanBytes(output.bytes)}`,
+          title: isImage
+            ? `${result.outputs.length} ${result.outputs.length === 1 ? "page image" : "page images"} ready`
+            : format === "docx" ? "Word document ready" : "Text file ready",
+          detail: isImage ? `Starting with ${output.name}` : `${output.name} · ${humanBytes(output.bytes)}`,
           revealPath: output.path,
         });
       }
@@ -150,7 +169,7 @@ export function PdfExportPanel() {
             grow
             onBrowse={() => void chooseSource()}
             customTitle="Drop a PDF to export"
-            customSubtitle="Turn selectable text into a Word document or a plain-text file. Scans need OCR first."
+            customSubtitle="Turn selectable text into Word or plain text, or every page into a PNG or JPG image."
           />
         ) : loading ? (
           <div className="card archive-loading"><LoaderCircle size={20} className="spin" /><span>Reading the document…</span></div>
@@ -174,19 +193,16 @@ export function PdfExportPanel() {
 
             <div className="card format-card export-format-card">
               <div className="card-head">
-                <div><div className="card-title">What should it become?</div><div className="card-sub">Text is extracted page by page. Layout and images aren't rebuilt.</div></div>
+                <div><div className="card-title">What should it become?</div><div className="card-sub">{isImage ? "Each page is drawn by macOS into its own image file." : "Text is extracted page by page. Layout and images aren't rebuilt."}</div></div>
               </div>
               <div className="export-format-grid">
-                <button className={`export-format ${format === "docx" ? "is-active" : ""}`} onClick={() => setFormat("docx")} disabled={busy}>
-                  <span className="export-icon"><FileText size={20} /></span>
-                  <span><strong>Word document</strong><small>.docx · easy to edit</small></span>
-                  {format === "docx" && <span className="choice-check"><Check size={12} /></span>}
-                </button>
-                <button className={`export-format ${format === "txt" ? "is-active" : ""}`} onClick={() => setFormat("txt")} disabled={busy}>
-                  <span className="export-icon"><FileDown size={20} /></span>
-                  <span><strong>Plain text</strong><small>.txt · universal</small></span>
-                  {format === "txt" && <span className="choice-check"><Check size={12} /></span>}
-                </button>
+                {FORMATS.map(({ id, label, note, icon: Icon }) => (
+                  <button key={id} className={`export-format ${format === id ? "is-active" : ""}`} onClick={() => setFormat(id)} disabled={busy}>
+                    <span className="export-icon"><Icon size={20} /></span>
+                    <span><strong>{label}</strong><small>{note}</small></span>
+                    {format === id && <span className="choice-check"><Check size={12} /></span>}
+                  </button>
+                ))}
               </div>
               <div className="export-options">
                 <div>
@@ -196,20 +212,32 @@ export function PdfExportPanel() {
                     <button className={rangeMode === "custom" ? "is-active" : ""} onClick={() => setRangeMode("custom")} disabled={busy}>Choose pages</button>
                   </div>
                 </div>
+                {isImage && (
+                  <div>
+                    <SectionLabel>Resolution</SectionLabel>
+                    <div className="segmented">
+                      {RESOLUTIONS.map((option) => (
+                        <button key={option.dpi} className={dpi === option.dpi ? "is-active" : ""} onClick={() => setDpi(option.dpi)} disabled={busy}>
+                          {option.label} · {option.dpi} dpi
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {rangeMode === "custom" && (
                   <label className="plain-field">
                     <span className="field-label">Page ranges</span>
                     <input className={`text-input mono ${rangeError ? "has-error" : ""}`} value={ranges} onChange={(event) => setRanges(event.target.value)} placeholder="1-3, 5" spellCheck={false} />
-                    <span className={`field-note ${rangeError ? "error-text" : ""}`}>{rangeError ?? "Separate groups with commas. Use “6-” to run to the last page."}</span>
+                    <span className={`field-note ${rangeError ? "error-text" : ""}`}>{rangeError ?? "Separate groups with commas. “6-” runs to the last page, “-3” from the first."}</span>
                   </label>
                 )}
               </div>
-              <div className="info-box"><span className="info-box-icon"><Sparkles size={15} /></span><p>This works with text PDFs. If the text is part of an image or scan, Reformat will tell you rather than make an empty file.</p></div>
+              <div className="info-box"><span className="info-box-icon"><Sparkles size={15} /></span><p>{isImage ? "Works with any PDF, scans included. Higher resolutions make larger files." : "This works with text PDFs. If the text is part of an image or scan, Reformat will tell you rather than make an empty file."}</p></div>
             </div>
             {outcome?.outputs[0] && (
               <div className="card created-card">
                 <span className="created-icon"><Check size={16} /></span>
-                <div><strong>{outcome.outputs[0].name}</strong><span>{humanBytes(outcome.outputs[0].bytes)} · ready to open</span></div>
+                <div><strong>{outcome.outputs.length > 1 ? `${outcome.outputs.length} page images` : outcome.outputs[0].name}</strong><span>{humanBytes(outcome.outputs.reduce((sum, item) => sum + item.bytes, 0))} · ready to open</span></div>
                 <button className="small-button" onClick={() => void revealPath(outcome.outputs[0].path)}><FolderOpen size={13} /> Show in Finder</button>
               </div>
             )}
@@ -224,10 +252,10 @@ export function PdfExportPanel() {
             <DestinationPicker value={pdfOutputDir} onChoose={() => void choosePdfFolder()} onReset={() => setPdfOutputDir(null)} />
             <div className="template-block">
               <SectionLabel>File name</SectionLabel>
-              <div className="input-with-suffix"><input className="text-input" value={fileName} onChange={(event) => setFileName(event.target.value)} disabled={busy} spellCheck={false} /><span className="input-suffix">.{format}</span></div>
+              <div className="input-with-suffix"><input className="text-input" value={fileName} onChange={(event) => setFileName(event.target.value)} disabled={busy} spellCheck={false} /><span className="input-suffix">{isImage ? `-page-1.${format}` : `.${format}`}</span></div>
             </div>
             <div className="archive-stat-list">
-              <div><span>Format</span><strong>{format === "docx" ? "Word" : "Text"}</strong></div>
+              <div><span>Format</span><strong>{isImage ? `${format.toUpperCase()} · ${dpi} dpi` : format === "docx" ? "Word" : "Text"}</strong></div>
               <div><span>Pages</span><strong>{rangeMode === "all" ? source?.pages ?? "—" : ranges || "—"}</strong></div>
               <div><span>Source</span><strong>{source ? humanBytes(source.bytes) : "—"}</strong></div>
             </div>
@@ -239,11 +267,11 @@ export function PdfExportPanel() {
               <div className="busy-footer">
                 <div className="busy-top"><span className="busy-label"><LoaderCircle size={14} className="spin" /> {job.title}</span><span className="busy-count">{job.completed} / {job.total}</span></div>
                 <div className="progress-track"><span style={{ width: `${Math.max(3, Math.round((job.completed / Math.max(1, job.total)) * 100))}%` }} /></div>
-                <div className="busy-bottom"><span>{job.status === "cancelling" ? "Stopping safely…" : "Writing the document…"}</span></div>
+                <div className="busy-bottom"><span>{job.status === "cancelling" ? "Stopping safely…" : isImage ? "Rendering pages…" : "Writing the document…"}</span></div>
               </div>
             ) : (
               <button className="primary-button" disabled={!source || Boolean(rangeError) || busy} onClick={() => void runExport()}>
-                <span>{source ? `Export to ${format === "docx" ? "Word" : "text"}` : "Add a PDF to begin"}</span>
+                <span>{source ? `Export to ${meta.done}` : "Add a PDF to begin"}</span>
                 <span className="primary-arrow"><ArrowRight size={16} /></span>
               </button>
             )}
