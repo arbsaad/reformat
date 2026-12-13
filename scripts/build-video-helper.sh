@@ -20,6 +20,7 @@ xcrun swiftc \
   -O \
   -target "${ARCH}-apple-macos11.0" \
   -sdk "$SDK" \
+  -framework AppKit \
   -framework AVFoundation \
   -framework CoreGraphics \
   -framework ImageIO \

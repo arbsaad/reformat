@@ -59,11 +59,11 @@ export function DropZone({
   const subtitle =
     customSubtitle ??
     (kind === "image"
-      ? "JPG, PNG, or WebP. Batch as many as you like."
+      ? "JPG, PNG, WebP, HEIC, AVIF, TIFF, RAW and more. Batch as many as you like."
       : kind === "video"
         ? "MP4, MOV, or M4V. Pick the moment in the next step."
         : kind === "archive"
-          ? "ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, or RAR."
+          ? "ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, RAR, ISO, CPIO, or PKG."
           : "Merge, split, reorder, export or clean up a document.");
   const Icon = kind === "image" ? ImageIcon : kind === "video" ? Clapperboard : kind === "archive" ? Archive : FileText;
 
@@ -76,7 +76,7 @@ export function DropZone({
           <span>or drop files anywhere</span>
         </span>
         <span className="drop-compact-types">
-          {kind === "image" ? "JPG · PNG · WEBP" : "PDF"}
+          {kind === "image" ? "JPG · PNG · HEIC · RAW +" : "PDF"}
         </span>
       </button>
     );
@@ -114,7 +114,7 @@ export function DropZone({
         </span>
         <div className="drop-types">
           {kind === "image" ? (
-            <><span>JPG</span><span>PNG</span><span>WEBP</span></>
+            <><span>JPG</span><span>PNG</span><span>HEIC</span><span>RAW</span></>
           ) : kind === "video" ? (
             <><span>MP4</span><span>MOV</span><span>M4V</span></>
           ) : kind === "archive" ? (

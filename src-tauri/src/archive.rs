@@ -47,6 +47,10 @@ enum Format {
     Bzip2,
     Xz,
     Rar,
+    // Read-only formats that macOS's bsdtar (libarchive) unpacks, like RAR.
+    Iso,
+    Cpio,
+    Xar,
 }
 
 impl Format {
@@ -62,6 +66,9 @@ impl Format {
             "bzip2" | "bz2" => Some(Self::Bzip2),
             "xz" => Some(Self::Xz),
             "rar" => Some(Self::Rar),
+            "iso" => Some(Self::Iso),
+            "cpio" => Some(Self::Cpio),
+            "xar" | "pkg" => Some(Self::Xar),
             _ => None,
         }
     }
@@ -82,6 +89,12 @@ impl Format {
             Some(Self::SevenZ)
         } else if name.ends_with(".rar") {
             Some(Self::Rar)
+        } else if name.ends_with(".iso") {
+            Some(Self::Iso)
+        } else if name.ends_with(".cpio") {
+            Some(Self::Cpio)
+        } else if name.ends_with(".xar") || name.ends_with(".pkg") {
+            Some(Self::Xar)
         } else if name.ends_with(".gz") {
             Some(Self::Gzip)
         } else if name.ends_with(".bz2") {
@@ -105,6 +118,9 @@ impl Format {
             Self::Bzip2 => "bzip2",
             Self::Xz => "xz",
             Self::Rar => "rar",
+            Self::Iso => "iso",
+            Self::Cpio => "cpio",
+            Self::Xar => "xar",
         }
     }
 
@@ -120,6 +136,9 @@ impl Format {
             Self::Bzip2 => "BZIP2",
             Self::Xz => "XZ",
             Self::Rar => "RAR",
+            Self::Iso => "ISO",
+            Self::Cpio => "CPIO",
+            Self::Xar => "XAR",
         }
     }
 
@@ -135,11 +154,18 @@ impl Format {
             Self::Bzip2 => "bz2",
             Self::Xz => "xz",
             Self::Rar => "rar",
+            Self::Iso => "iso",
+            Self::Cpio => "cpio",
+            Self::Xar => "xar",
         }
     }
 
     fn can_create(self) -> bool {
-        !matches!(self, Self::Rar)
+        !self.via_bsdtar()
+    }
+
+    fn via_bsdtar(self) -> bool {
+        matches!(self, Self::Rar | Self::Iso | Self::Cpio | Self::Xar)
     }
 
     fn can_password(self) -> bool {
@@ -324,6 +350,22 @@ fn selected_entry(name: &str, selected: &[String]) -> bool {
         let item = item.trim_end_matches('/');
         name == item || name.starts_with(&format!("{item}/"))
     })
+}
+
+/// Lets a single huge entry stop mid-copy when the job is cancelled; the
+/// resulting read error is reported as a cancellation by the job runners.
+struct CancelRead<'a, R> {
+    inner: R,
+    token: &'a AtomicBool,
+}
+
+impl<R: Read> Read for CancelRead<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if cancelled(self.token) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        self.inner.read(buf)
+    }
 }
 
 fn open_archive(path: &Path) -> Result<File, String> {
@@ -732,22 +774,22 @@ fn run_command_bounded(
     })
 }
 
-type RarEntry = (String, bool, u64, bool);
-type RarListing = (Vec<RarEntry>, Vec<String>);
+type BsdtarEntry = (String, bool, u64, bool);
+type BsdtarListing = (Vec<BsdtarEntry>, Vec<String>);
 
-fn rar_list(path: &Path) -> Result<RarListing, String> {
+fn bsdtar_list(path: &Path, format: Format) -> Result<BsdtarListing, String> {
+    let label = format.label();
     let mut command = Command::new("/usr/bin/bsdtar");
     command.env("LC_ALL", "C").arg("-tvf").arg(path);
     let output = run_command_bounded(command, Duration::from_secs(120), None, None)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
         if stderr.contains("passphrase") || stderr.contains("password") {
-            return Err(
-                "Encrypted RAR archives aren't supported. Extract this one with its original tool."
-                    .to_string(),
-            );
+            return Err(format!(
+                "Encrypted {label} archives aren't supported. Extract this one with its original tool."
+            ));
         }
-        return Err("This RAR archive couldn't be read. It may be damaged or use an unsupported compression method.".to_string());
+        return Err(format!("This {label} archive couldn't be read. It may be damaged or use an unsupported compression method."));
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut entries = Vec::new();
@@ -795,7 +837,12 @@ fn rar_list(path: &Path) -> Result<RarListing, String> {
             .unwrap_or(0);
         let mut name = tokens[month_index + 3..].join(" ");
         if name.chars().any(|character| character.is_control()) {
-            return Err("This RAR has an unusual filename and was not extracted.".to_string());
+            return Err(format!(
+                "This {label} has an unusual filename and was not extracted."
+            ));
+        }
+        if is_dir && matches!(name.as_str(), "." | "./") {
+            continue; // an ISO lists its own root folder
         }
         if is_link {
             if let Some((actual, _)) = name.split_once(" -> ") {
@@ -808,8 +855,12 @@ fn rar_list(path: &Path) -> Result<RarListing, String> {
     Ok((entries, warnings))
 }
 
-fn inspect_rar(path: &Path, archive_size: u64) -> Result<ArchiveInspection, String> {
-    let (raw_entries, mut warnings) = rar_list(path)?;
+fn inspect_bsdtar(
+    path: &Path,
+    format: Format,
+    archive_size: u64,
+) -> Result<ArchiveInspection, String> {
+    let (raw_entries, mut warnings) = bsdtar_list(path, format)?;
     let mut entries = Vec::new();
     let mut file_count = 0usize;
     let mut dir_count = 0usize;
@@ -848,8 +899,8 @@ fn inspect_rar(path: &Path, archive_size: u64) -> Result<ArchiveInspection, Stri
         path: path.to_string_lossy().into_owned(),
         name: display_name(&path.to_string_lossy()),
         bytes: archive_size,
-        format: Format::Rar.id().to_string(),
-        format_label: Format::Rar.label().to_string(),
+        format: format.id().to_string(),
+        format_label: format.label().to_string(),
         entries,
         file_count,
         dir_count,
@@ -873,7 +924,7 @@ pub fn archive_inspect(request: InspectRequest) -> Result<ArchiveInspection, Str
         return Err("This file is empty, not a readable archive.".to_string());
     }
     let format = Format::detect(&path).ok_or_else(|| {
-        "That file type isn't supported. Choose a ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, or RAR archive.".to_string()
+        "That file type isn't supported. Choose a ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, RAR, ISO, CPIO, or XAR/PKG archive.".to_string()
     })?;
     match format {
         Format::Zip => inspect_zip(&path, archive_size),
@@ -881,7 +932,9 @@ pub fn archive_inspect(request: InspectRequest) -> Result<ArchiveInspection, Str
             inspect_tar(&path, format, archive_size)
         }
         Format::SevenZ => inspect_sevenz(&path, request.password.as_deref(), archive_size),
-        Format::Rar => inspect_rar(&path, archive_size),
+        Format::Rar | Format::Iso | Format::Cpio | Format::Xar => {
+            inspect_bsdtar(&path, format, archive_size)
+        }
         Format::Gzip | Format::Bzip2 | Format::Xz => {
             let name = derived_stream_name(&path, format);
             let size = if format == Format::Gzip {
@@ -1174,6 +1227,7 @@ fn write_limited(
     already_written: u64,
     limits: &mut ExtractLimits,
     declared_size: Option<u64>,
+    token: &AtomicBool,
 ) -> Result<u64, String> {
     if let Some(size) = declared_size {
         if size > limits.max_bytes.saturating_sub(already_written) {
@@ -1191,6 +1245,7 @@ fn write_limited(
     let mut buffer = [0u8; 64 * 1024];
     let mut written = 0u64;
     loop {
+        check_cancel(token)?;
         let read = reader
             .read(&mut buffer)
             .map_err(|e| format!("Archive data couldn't be read: {e}"))?;
@@ -1214,10 +1269,11 @@ fn write_limited(
     Ok(written)
 }
 
-fn discard_entry(reader: &mut dyn Read, max: u64) -> Result<(), String> {
+fn discard_entry(reader: &mut dyn Read, max: u64, token: &AtomicBool) -> Result<(), String> {
     let mut buffer = [0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
+        check_cancel(token)?;
         let read = reader
             .read(&mut buffer)
             .map_err(|e| format!("Archive data couldn't be read: {e}"))?;
@@ -1304,6 +1360,7 @@ fn extract_zip(
             limits.bytes,
             limits,
             Some(declared_size),
+            token,
         )?;
         stats.files += 1;
         stats.bytes = stats.bytes.saturating_add(bytes);
@@ -1384,6 +1441,7 @@ fn extract_tar(
                 limits.bytes,
                 limits,
                 declared,
+                token,
             )?;
             stats.files += 1;
             stats.bytes = stats.bytes.saturating_add(bytes);
@@ -1400,7 +1458,11 @@ fn extract_tar(
                 );
             }
         } else {
-            discard_entry(&mut entry, limits.max_bytes.saturating_sub(limits.bytes))?;
+            discard_entry(
+                &mut entry,
+                limits.max_bytes.saturating_sub(limits.bytes),
+                token,
+            )?;
         }
     }
     Ok(stats)
@@ -1464,6 +1526,7 @@ fn extract_sevenz(
                 limits.bytes,
                 limits,
                 Some(entry.size),
+                cancel,
             ) {
                 Ok(bytes) => {
                     stats.files += 1;
@@ -1487,7 +1550,7 @@ fn extract_sevenz(
                 }
             }
         } else if let Err(error) =
-            discard_entry(data, limits.max_bytes.saturating_sub(limits.bytes))
+            discard_entry(data, limits.max_bytes.saturating_sub(limits.bytes), cancel)
         {
             write_error = Some(error.clone());
             return Err(sevenz_rust::Error::other(error));
@@ -1502,24 +1565,25 @@ fn extract_sevenz(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn extract_rar(
+fn extract_bsdtar(
     app: Option<&AppHandle>,
     job_id: &str,
     path: &Path,
+    format: Format,
     staging: &Path,
     selected: &[String],
     total: usize,
     limits: &mut ExtractLimits,
     token: &AtomicBool,
 ) -> Result<ExtractStats, String> {
-    let (entries, warnings) = rar_list(path)?;
+    let label = format.label();
+    let (entries, warnings) = bsdtar_list(path, format)?;
     if entries.iter().any(|(_, _, _, is_link)| *is_link) {
-        return Err(
-            "This RAR contains symbolic links. For safety, extract it with the original RAR tool."
-                .to_string(),
-        );
+        return Err(format!(
+            "This {label} contains symbolic links. For safety, extract it with its original tool."
+        ));
     }
-    // RAR extraction currently goes through bsdtar and extracts the whole
+    // This extraction goes through bsdtar and extracts the whole
     // archive before applying the selection. That means every entry must pass
     // path and size validation, not just the selected ones.
     let expected_files = entries.iter().filter(|(_, is_dir, _, _)| !*is_dir).count();
@@ -1576,7 +1640,9 @@ fn extract_rar(
         Some(&mut guard),
     )?;
     if !output.status.success() {
-        return Err("This RAR archive couldn't be extracted. It may be damaged or use an unsupported method.".to_string());
+        return Err(format!(
+            "This {label} archive couldn't be extracted. It may be damaged or use an unsupported method."
+        ));
     }
     let mut stats = ExtractStats {
         warnings,
@@ -1666,7 +1732,7 @@ fn extract_single_stream(
         "running",
     );
     let remaining = limits.max_bytes;
-    let bytes = write_limited(&mut reader, &target, remaining, 0, limits, None)?;
+    let bytes = write_limited(&mut reader, &target, remaining, 0, limits, None, token)?;
     let stats = ExtractStats {
         files: 1,
         dirs: 0,
@@ -1941,10 +2007,11 @@ pub fn run_extract_archive(
             &mut limits,
             &token,
         ),
-        Format::Rar => extract_rar(
+        Format::Rar | Format::Iso | Format::Cpio | Format::Xar => extract_bsdtar(
             app,
             &request.job_id,
             Path::new(&request.input),
+            format,
             staging.path(),
             &request.selected,
             total,
@@ -1963,7 +2030,7 @@ pub fn run_extract_archive(
     };
     let mut stats = match stats {
         Ok(stats) => stats,
-        Err(error) if error == "Cancelled" => {
+        Err(_) if cancelled(&token) => {
             emit_progress(
                 app,
                 &request.job_id,
@@ -2248,10 +2315,16 @@ fn copy_file_into_zip<W: Write + Seek>(
             .start_file(entry.archive_name.clone(), options)
             .map_err(|e| format!("Couldn't add “{}” to the ZIP: {e}", entry.archive_name))?;
     }
-    let mut source = File::open(&entry.path)
+    let source = File::open(&entry.path)
         .map_err(|e| format!("Couldn't read “{}”: {e}", entry.path.display()))?;
-    io::copy(&mut source, writer)
-        .map_err(|e| format!("Couldn't write “{}” into the ZIP: {e}", entry.archive_name))?;
+    io::copy(
+        &mut CancelRead {
+            inner: source,
+            token,
+        },
+        writer,
+    )
+    .map_err(|e| format!("Couldn't write “{}” into the ZIP: {e}", entry.archive_name))?;
     Ok(())
 }
 
@@ -2411,7 +2484,7 @@ fn write_tar_entries<W: Write>(
         } else {
             let metadata = fs::metadata(&entry.path)
                 .map_err(|e| format!("Couldn't read “{}”: {e}", entry.path.display()))?;
-            let mut source = File::open(&entry.path)
+            let source = File::open(&entry.path)
                 .map_err(|e| format!("Couldn't read “{}”: {e}", entry.path.display()))?;
             let mut header = Header::new_gnu();
             header.set_entry_type(EntryType::Regular);
@@ -2424,7 +2497,14 @@ fn write_tar_entries<W: Write>(
             header.set_mtime(file_modified(&entry.path).unwrap_or(0));
             header.set_cksum();
             builder
-                .append_data(&mut header, &entry.archive_name, &mut source)
+                .append_data(
+                    &mut header,
+                    &entry.archive_name,
+                    CancelRead {
+                        inner: source,
+                        token,
+                    },
+                )
                 .map_err(|e| {
                     format!("Couldn't add “{}” to the archive: {e}", entry.archive_name)
                 })?;
@@ -2473,7 +2553,7 @@ fn create_sevenz(
                 let file = File::open(&entry.path)
                     .map_err(|e| format!("Couldn't read “{}”: {e}", entry.path.display()))?;
                 writer
-                    .push_archive_entry(archive_entry, Some(file))
+                    .push_archive_entry(archive_entry, Some(CancelRead { inner: file, token }))
                     .map_err(|e| format!("Couldn't add “{}” to the 7Z: {e}", entry.archive_name))?;
             }
             emit_progress(
@@ -2519,10 +2599,13 @@ fn create_single_stream(
         check_cancel(token)?;
         let out =
             File::create(&temp).map_err(|e| format!("Couldn't create the compressed file: {e}"))?;
-        let mut input = BufReader::new(
-            File::open(&source.path)
-                .map_err(|e| format!("Couldn't read “{}”: {e}", source.path.display()))?,
-        );
+        let mut input = CancelRead {
+            inner: BufReader::new(
+                File::open(&source.path)
+                    .map_err(|e| format!("Couldn't read “{}”: {e}", source.path.display()))?,
+            ),
+            token,
+        };
         match format {
             Format::Gzip => {
                 let mut encoder = GzEncoder::new(BufWriter::new(out), gz_level(level));
@@ -2594,7 +2677,7 @@ pub fn run_create_archive(
     let format = Format::from_id(&request.format)
         .ok_or_else(|| "Choose a supported archive format.".to_string())?;
     if !format.can_create() {
-        return Err("Creating RAR archives isn't supported. Choose ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, or XZ.".to_string());
+        return Err(format!("Creating {} archives isn't supported. Choose ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, or XZ.", format.label()));
     }
     let password = request.password.as_deref().filter(|p| !p.is_empty());
     if password.is_some() && !format.can_password() {
@@ -2728,11 +2811,11 @@ pub fn run_create_archive(
                 &request.level,
                 &token,
             ),
-            Format::Rar => unreachable!(),
+            Format::Rar | Format::Iso | Format::Cpio | Format::Xar => unreachable!(),
         };
         match result {
             Ok(size) => size,
-            Err(error) if error == "Cancelled" => {
+            Err(_) if cancelled(&token) => {
                 return Ok(ArchiveJobOutcome {
                     job_id: request.job_id,
                     output: None,
@@ -2806,7 +2889,7 @@ fn test_zip_data(path: &Path, password: Option<&str>, token: &AtomicBool) -> Res
         }
         let encrypted = raw.encrypted();
         drop(raw);
-        let mut entry = if encrypted {
+        let entry = if encrypted {
             let password = password.filter(|p| !p.is_empty()).ok_or_else(|| {
                 "This ZIP is password-protected. Enter its password to test it.".to_string()
             })?;
@@ -2818,8 +2901,14 @@ fn test_zip_data(path: &Path, password: Option<&str>, token: &AtomicBool) -> Res
                 .by_index(index)
                 .map_err(|e| format!("ZIP entry couldn't be read: {e}"))?
         };
-        io::copy(&mut entry, &mut io::sink())
-            .map_err(|e| format!("ZIP data failed its checksum test: {e}"))?;
+        io::copy(
+            &mut CancelRead {
+                inner: entry,
+                token,
+            },
+            &mut io::sink(),
+        )
+        .map_err(|e| format!("ZIP data failed its checksum test: {e}"))?;
         checked += 1;
     }
     Ok(checked)
@@ -2834,10 +2923,16 @@ fn test_tar_data(path: &Path, format: Format, token: &AtomicBool) -> Result<usiz
         .map_err(|e| format!("TAR couldn't be read: {e}"))?;
     for item in entries {
         check_cancel(token)?;
-        let mut entry = item.map_err(|e| format!("TAR entry couldn't be read: {e}"))?;
+        let entry = item.map_err(|e| format!("TAR entry couldn't be read: {e}"))?;
         if entry.header().entry_type().is_file() {
-            io::copy(&mut entry, &mut io::sink())
-                .map_err(|e| format!("TAR data failed validation: {e}"))?;
+            io::copy(
+                &mut CancelRead {
+                    inner: entry,
+                    token,
+                },
+                &mut io::sink(),
+            )
+            .map_err(|e| format!("TAR data failed validation: {e}"))?;
             checked += 1;
         }
     }
@@ -2863,7 +2958,13 @@ fn test_sevenz_data(
         if entry.is_directory() {
             return Ok(true);
         }
-        if let Err(error) = io::copy(data, &mut io::sink()) {
+        if let Err(error) = io::copy(
+            &mut CancelRead {
+                inner: data,
+                token: cancel,
+            },
+            &mut io::sink(),
+        ) {
             failure = Some(format!("7Z data failed validation: {error}"));
             return Err(sevenz_rust::Error::other("validation failed"));
         }
@@ -2880,25 +2981,31 @@ fn test_sevenz_data(
 fn test_single_stream(path: &Path, format: Format, token: &AtomicBool) -> Result<usize, String> {
     check_cancel(token)?;
     let file = open_archive(path)?;
-    let mut reader: Box<dyn Read> = match format {
+    let reader: Box<dyn Read> = match format {
         Format::Gzip => Box::new(GzDecoder::new(BufReader::new(file))),
         Format::Bzip2 => Box::new(BzDecoder::new(BufReader::new(file))),
         Format::Xz => Box::new(XzDecoder::new(BufReader::new(file))),
         _ => return Err("Not a single-stream format.".to_string()),
     };
-    io::copy(&mut reader, &mut io::sink())
-        .map_err(|e| format!("Compressed data failed validation: {e}"))?;
+    io::copy(
+        &mut CancelRead {
+            inner: reader,
+            token,
+        },
+        &mut io::sink(),
+    )
+    .map_err(|e| format!("Compressed data failed validation: {e}"))?;
     Ok(1)
 }
 
-fn test_rar_data(path: &Path, token: &AtomicBool) -> Result<usize, String> {
+fn test_bsdtar_data(path: &Path, format: Format, token: &AtomicBool) -> Result<usize, String> {
     check_cancel(token)?;
-    let (entries, _) = rar_list(path)?;
+    let label = format.label();
+    let (entries, _) = bsdtar_list(path, format)?;
     if entries.iter().any(|(_, _, _, is_link)| *is_link) {
-        return Err(
-            "This RAR contains symbolic links; integrity testing was skipped for safety."
-                .to_string(),
-        );
+        return Err(format!(
+            "This {label} contains symbolic links; integrity testing was skipped for safety."
+        ));
     }
     let temp = tempfile::tempdir().map_err(|e| format!("Couldn't create a test workspace: {e}"))?;
     let root = temp.path().to_path_buf();
@@ -2907,10 +3014,12 @@ fn test_rar_data(path: &Path, token: &AtomicBool) -> Result<usize, String> {
     let mut guard = || -> Result<(), String> {
         let (bytes, files) = walk_size_and_count(&root)?;
         if bytes > max_bytes {
-            return Err("This RAR expands beyond the safety limit.".to_string());
+            return Err(format!("This {label} expands beyond the safety limit."));
         }
         if files > max_files as usize {
-            return Err("This RAR contains more files than the safety limit allows.".to_string());
+            return Err(format!(
+                "This {label} contains more files than the safety limit allows."
+            ));
         }
         Ok(())
     };
@@ -2928,7 +3037,7 @@ fn test_rar_data(path: &Path, token: &AtomicBool) -> Result<usize, String> {
         Some(&mut guard),
     )?;
     if !output.status.success() {
-        return Err("RAR data failed its integrity check.".to_string());
+        return Err(format!("{label} data failed its integrity check."));
     }
     Ok(entries.iter().filter(|(_, is_dir, _, _)| !*is_dir).count())
 }
@@ -2986,7 +3095,9 @@ pub fn run_archive_test(
             test_tar_data(&parsed, format, &token)
         }
         Format::SevenZ => test_sevenz_data(&parsed, password.as_deref(), &token),
-        Format::Rar => test_rar_data(&parsed, &token),
+        Format::Rar | Format::Iso | Format::Cpio | Format::Xar => {
+            test_bsdtar_data(&parsed, format, &token)
+        }
         Format::Gzip | Format::Bzip2 | Format::Xz => test_single_stream(&parsed, format, &token),
     };
     let cancelled = token.load(std::sync::atomic::Ordering::SeqCst);
@@ -3002,7 +3113,7 @@ pub fn run_archive_test(
             cancelled,
             elapsed_ms: started.elapsed().as_millis(),
         },
-        Err(error) if error == "Cancelled" => ArchiveTestOutcome {
+        Err(_) if cancelled => ArchiveTestOutcome {
             path,
             ok: false,
             checked: 0,
@@ -3392,6 +3503,42 @@ mod tests {
             password: Some("sevenz-password".into()),
         });
         assert!(inspect_with.is_ok());
+    }
+
+    #[test]
+    fn iso_cpio_and_xar_unpack_through_bsdtar() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        fs::create_dir_all(source.join("docs")).unwrap();
+        fs::write(source.join("docs/readme.txt"), "hello from a disk image").unwrap();
+        for (format, extension) in [("iso9660", "iso"), ("cpio", "cpio"), ("xar", "pkg")] {
+            let archive = dir.path().join(format!("sample.{extension}"));
+            let status = Command::new("/usr/bin/bsdtar")
+                .args(["--format", format, "-cf"])
+                .arg(&archive)
+                .arg("-C")
+                .arg(&source)
+                .arg("docs")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{format}");
+            let inspection = archive_inspect(InspectRequest {
+                path: archive.to_string_lossy().into_owned(),
+                password: None,
+            })
+            .unwrap();
+            assert_eq!(inspection.file_count, 1, "{format}");
+            assert!(!inspection.can_create);
+            let dest = dir.path().join(format!("{extension}-out"));
+            fs::create_dir_all(&dest).unwrap();
+            let extracted =
+                run_extract_archive(None, token(), extract_request(&archive, &dest, "rename"))
+                    .unwrap();
+            assert_eq!(extracted.files, 1, "{format}");
+            let root = PathBuf::from(extracted.destination.unwrap());
+            let content = fs::read_to_string(root.join("docs/readme.txt")).unwrap();
+            assert_eq!(content, "hello from a disk image");
+        }
     }
 
     #[test]

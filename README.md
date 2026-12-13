@@ -2,7 +2,7 @@
   <img src="docs/icon.png" width="92" alt="Reformat app icon" />
   <h1>Reformat</h1>
   <p><strong>A friendly file workbench for macOS.</strong><br />
-  Convert images, work with PDFs, make GIFs from video, and unpack archives — without sending your files anywhere.</p>
+  Convert images, documents and spreadsheets, work with PDFs, make GIFs from video, and unpack archives — without sending your files anywhere.</p>
 
   <p>
     <img alt="macOS 11+" src="https://img.shields.io/badge/macOS-11%2B-20261f?style=flat-square" />
@@ -20,7 +20,7 @@
     <a href="release/INSTALL.txt">Install notes</a>
   </p>
 
-  <img src="docs/demo.gif" alt="Reformat: images, PDFs, video to GIF, archives and dark mode" width="900" />
+  <img src="docs/demo.gif" alt="Reformat: images, documents and spreadsheets, PDF pages, video to GIF, archives and dark mode" width="900" />
 </div>
 
 ---
@@ -61,10 +61,11 @@ No account. No upload. No telemetry. Read the [privacy notes](PRIVACY.md).
 
 | Tool | What you can do |
 | --- | --- |
-| **Images** | Convert JPG, PNG and WebP in batches; resize with Web/Square/Thumbnail presets or exact custom dimensions; fit, fill-crop or stretch; control quality; keep EXIF orientation; reorder before converting; use filename tokens such as `{name}-{width}w` |
-| **PDF Studio** | Merge in reading order, split every page or named ranges, reorder real page thumbnails, assemble images into a PDF, compress losslessly, and export text to Word or plain text |
+| **Images** | Convert JPG, PNG, WebP, HEIC, AVIF, TIFF and camera RAW in batches; resize with Web/Square/Thumbnail presets or exact custom dimensions; fit, fill-crop or stretch; control quality; keep EXIF orientation; reorder before converting; use filename tokens such as `{name}-{width}w` |
+| **PDF Studio** | Merge in reading order, split every page or named ranges, reorder, rotate and remove pages on real thumbnails, assemble images into a PDF, compress losslessly, export text to Word or plain text, and render pages to PNG or JPG |
 | **Video → GIF** | Pick a start and length, choose 8/12/15 fps and 480/640/720 px width, loop forever or play once; preview the result inline |
-| **Archives** | Create nine formats; inspect entries before unpacking; selectively extract files or folders; test integrity; choose rename/skip/replace conflict behavior; use smart folder detection; protect ZIP/7Z with passwords; set your own safety limits |
+| **Documents** | Convert Word, RTF, ODT, HTML and text files to PDF, Word, ODT, RTF, HTML or text; convert Excel, ODS, CSV, TSV and JSON spreadsheets into each other, in batches |
+| **Archives** | Create nine formats; unpack thirteen, including ISO disk images and PKG installers; inspect entries before unpacking; selectively extract files or folders; test integrity; choose rename/skip/replace conflict behavior; use smart folder detection; protect ZIP/7Z with passwords; set your own safety limits |
 | **Recent work** | A local history of outputs and skipped files, with one-click **Show in Finder** and a palette search over recent outputs |
 | **Everyday flow** | Drag files anywhere, `⌘O` to open the current tool's picker, `⌘K` for the palette, cancel safely, reveal results in Finder, switch light/dark mode, and choose comfortable or compact spacing |
 
@@ -72,12 +73,16 @@ No account. No upload. No telemetry. Read the [privacy notes](PRIVACY.md).
 
 | Area | Read | Write |
 | --- | --- | --- |
-| Images | JPG, PNG, WebP | JPG, PNG, WebP |
-| Documents | PDF | PDF, DOCX (text export), TXT |
+| Images | JPG, PNG, WebP, HEIC/HEIF, AVIF, TIFF, BMP, GIF, JPEG 2000, camera RAW (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2) | JPG, PNG, WebP, HEIC, AVIF, TIFF |
+| Documents | PDF | PDF, DOCX (text export), TXT, PNG/JPG (one image per page) |
 | Video | MP4, MOV, M4V | GIF |
-| Archives | ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, RAR | ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ |
+| Documents | DOCX, DOC, RTF, ODT, HTML, TXT | PDF, DOCX, ODT, RTF, HTML, TXT |
+| Spreadsheets | XLSX, XLSM, XLS, ODS, CSV, TSV, JSON | XLSX, CSV, TSV, JSON |
+| Archives | ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, RAR, ISO, CPIO, XAR/PKG | ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ |
 
-RAR is extraction-only. Encrypted RAR archives are not supported; use the original RAR tool for those. 7Z creation uses LZMA2 with a balanced setting; the compression-level control is intentionally hidden because the writer does not expose a meaningful level for 7Z.
+JPG, PNG and WebP are decoded in Rust. Every other image format is decoded and encoded by macOS ImageIO, so what opens depends on your macOS version (AVIF needs a recent one). Wide-gamut photos such as iPhone HEICs are converted to sRGB so their colors survive the trip.
+
+RAR, ISO, CPIO and XAR/PKG are extraction-only and are read by macOS's own `/usr/bin/bsdtar`. Encrypted RAR archives are not supported; use the original RAR tool for those. 7Z creation uses LZMA2 with a balanced setting; the compression-level control is intentionally hidden because the writer does not expose a meaningful level for 7Z.
 
 ## Install
 
@@ -126,8 +131,9 @@ File actions are disabled in a plain browser because there is no Tauri IPC bridg
 - **Command palette.** `⌘K` searches tools, each PDF mode, theme/settings actions and recent files. Arrow keys move; Enter runs.
 - **Open.** `⌘O` opens the picker for the current tool. Every output has a **Show in Finder** action.
 - **Images.** Pick a format and quality, then a resize preset (or Custom). The preview name updates as you edit the template. Conversion writes new files and never replaces the originals.
-- **PDFs.** Merge uses the queue order; drag the grip to reorder. Organize renders page thumbnails locally and saves a rebuilt copy. Export works on selectable text only.
-- **Video → GIF.** Use the quick picks or exact start/length fields. A GIF is written to a temporary file and only appears in the destination after it is complete.
+- **PDFs.** Merge uses the queue order; drag the grip to reorder. Organize renders page thumbnails locally; drag, rotate or remove pages, then save a rebuilt copy. Word and text export work on selectable text only; PNG/JPG export renders any page, scans included, at 72, 150 or 300 dpi. Page ranges accept `1-3, 5`, `6-` (to the end) and `-3` (from the start).
+- **Video → GIF.** Use the quick picks or exact start/length fields. The clip is capped at 30 seconds and 300 frames (20 s at 15 fps), and the UI shows the cap rather than silently cutting the GIF short. A GIF is written to a temporary file and only appears in the destination after it is complete.
+- **Documents.** Drop documents and spreadsheets together; each kind gets its own output format. A workbook becomes one XLSX with every sheet, or one CSV/TSV/JSON per non-empty sheet. CSV input may use commas, semicolons or tabs, in UTF-8, UTF-16 or Windows-1252. Values that look like IDs (leading zeros, `+`, more than 15 digits) stay text, so ZIP codes and phone numbers keep their digits.
 - **Archives.** In **Unpack**, the extraction plan checks the destination before you commit. Choose **Keep both**, **Skip** or **Replace**; the default is **Keep both**. Password fields stay in memory and are not persisted.
 - **Cancel.** Long jobs can be cancelled from the top bar or the inspector. Cancelling before a write leaves no partial image, PDF, GIF or archive. Once archive staging has passed validation, the final same-volume rename commit is allowed to finish so the resulting folder always has a coherent outcome.
 
@@ -169,9 +175,11 @@ These are not hidden behind dead controls; they are simply not in this release.
 - Queues and job state are not persisted across app restarts. Recent work and preferences are stored locally.
 - PDF export extracts text only; layout, columns, images and styling are not reconstructed. Scanned PDFs need OCR, which is not included.
 - PDF compression is lossless and will not fake savings by degrading image quality.
-- Image input is JPG, PNG and WebP. HEIC and AVIF are not supported.
+- Image formats beyond JPG, PNG and WebP depend on macOS ImageIO. Animated GIF input uses its first frame. Color profiles are not embedded in outputs (images are converted to sRGB first).
 - Video → GIF is macOS-only through AVFoundation; audio is not included in GIFs.
 - The GIF helper caps output at 300 frames. Very large GIFs may be too big for the inline preview; use **Show in Finder**.
+- Documents are converted by macOS's `textutil` and AppKit: text, headings, lists, tables and pictures carry over, but complex Word layouts (columns, text boxes, headers and footers) may shift. Password-protected documents are not supported.
+- Spreadsheet conversion keeps values only: formulas become their last calculated result, and formatting, charts and merged cells are dropped. Dates are written as `YYYY-MM-DD` text in every output, XLSX included.
 - No Finder extension, Services menu entry or “Open With” handler yet.
 - 7Z creation does not expose a compression-level control; ZIP/TAR/GZIP/BZIP2/XZ do.
 - Recent files in the palette are recent *outputs* from the local activity ledger, not a general filesystem index.
@@ -189,19 +197,20 @@ src/                          React 19 + TypeScript
 src-tauri/src/
   lib.rs                      Tauri commands and job wiring
   job.rs                      Job registry, cancel tokens, progress events
-  media.rs                    Image decode/resize/encode and probing
-  pdf.rs                      Merge, split, reorder, compress, images→PDF, export
-  video.rs                    AVFoundation helper orchestration
+  media.rs                    Image decode/resize/encode and probing (ImageIO formats via the helper)
+  pdf.rs                      Merge, split, organize, compress, images→PDF, text and image export
+  video.rs                    Native helper orchestration (progress, cancel, timeouts)
   archive.rs                  Create/inspect/test/extract, safety model
+  docs.rs                     Documents via textutil/AppKit; spreadsheets read with calamine, CSV/JSON/XLSX written in Rust
   files.rs                    Safe names, templates, collisions, atomic paths
-src-tauri/binaries/           Built Swift sidecar (video helper)
+src-tauri/binaries/           Built Swift sidecar (video, ImageIO, PDF rendering and document layout helper)
 scripts/                      Icon generation, helper build, test-video generator
 src-tauri/tests/fixtures/     synthetic video and libarchive RAR fixtures
 ```
 
 **Job flow.** The UI generates a job ID and calls a Tauri command. Rust registers an `Arc<AtomicBool>` cancel token, runs the blocking work off the UI thread, and emits `job-progress` events. The frontend listens globally, updates the top bar and the active workspace, and cancels through a second command. Outcomes carry per-file errors so a bad file never hides the rest of a batch.
 
-**Native video.** The Swift helper uses `AVAssetImageGenerator` to probe a clip and write GIF frames with ImageIO. Rust parses `PROGRESS` lines, enforces a frame/width/duration budget, kills the helper on cancel, and publishes the finished GIF atomically.
+**Native helper.** The Swift helper uses `AVAssetImageGenerator` to probe a clip and write GIF frames with ImageIO. Rust parses `PROGRESS` lines, enforces a frame/width/duration budget, kills the helper on cancel, and publishes the finished GIF atomically. The same helper decodes and encodes ImageIO image formats (HEIC, AVIF, TIFF, RAW…) and renders PDF pages to PNG/JPG with CoreGraphics. Every file-touching command runs off the main thread, so large files never freeze the window.
 
 **Archive safety model.** Each extractor writes to a staging directory owned by the job. Paths are normalized, rejected if absolute or containing `..`, and checked again before merge. The merge step creates parent directories without following destination symlinks and only replaces empty directories or links when the user explicitly chooses Replace. See the tests for the attack cases.
 
@@ -227,12 +236,13 @@ npm run build
 npm run app:build
 ```
 
-The Rust suite currently has **43 tests**. They cover:
+The Rust suite currently has **53 tests**. They cover:
 
-- image conversion, resize dimensions, corrupt inputs, oversized files and dimensions, safe filenames, and cancellation
-- PDF merge/split/reorder/compress, embedded resources, range parsing, corrupt/oversized files, images→PDF, PDF→TXT/DOCX, page-range export, and cancellation
+- image conversion, resize dimensions, corrupt inputs, oversized files and dimensions, safe filenames, single-pass name templates, HEIC/AVIF/TIFF round-trips through ImageIO, and cancellation
+- PDF merge/split/reorder/compress, page rotation and removal, embedded resources, range parsing, corrupt/oversized files, images→PDF, PDF→TXT/DOCX, PDF→PNG with page rotation, page-range export, and cancellation
 - video probing and a real AVFoundation GIF round-trip
-- archive creation/extraction round-trips for ZIP, TAR.GZ, 7Z, GZIP, BZIP2, XZ, and RAR inspection/extraction
+- archive creation/extraction round-trips for ZIP, TAR.GZ, 7Z, GZIP, BZIP2, XZ, and RAR, ISO, CPIO and PKG inspection/extraction
+- CSV parsing (quotes, line breaks, delimiter sniffing, encodings), ID-safe number detection, CSV↔XLSX↔JSON↔TSV round-trips, Excel dates/times/offsets/sheet names, and HTML→DOCX/ODT/RTF/TXT/PDF with damaged-file rejection
 - password ZIP/7Z, selective extraction, duplicate source names, single-stream rejection, conflict policies, bomb limits, corrupted archives and integrity tests
 - path traversal rejection, destination symlink attacks, symlink replacement, non-empty directory conflicts, and archive cancellation paths
 
@@ -247,8 +257,7 @@ Push a tag such as `v1.1.0`. The workflow in [`.github/workflows/release.yml`](.
 - OCR for scanned PDFs
 - Split/multi-volume archives and encrypted RAR
 - Archive conversion and add/remove entries
-- PDF page rotate/insert/delete
-- HEIC/AVIF input
+- PDF page insert
 - Finder extension and “Open With”
 - Notarized universal build and auto-update
 - CLI mode

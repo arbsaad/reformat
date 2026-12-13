@@ -15,6 +15,7 @@ import type {
   PdfPreview,
   VideoProbe,
 } from "./types";
+import { ARCHIVE_EXTENSIONS, DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, SHEET_EXTENSIONS } from "./format";
 
 export const isDesktop =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -36,7 +37,7 @@ export async function pickImagePaths(): Promise<string[]> {
     multiple: true,
     directory: false,
     title: "Choose images",
-    filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
+    filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }],
   });
   if (!result) return [];
   return Array.isArray(result) ? result : [result];
@@ -124,6 +125,7 @@ export async function reorderPdf(request: {
   outputDir: string | null;
   fileName: string;
   order: number[];
+  rotations: number[];
 }): Promise<JobOutcome> {
   requireDesktop();
   return invoke<JobOutcome>("reorder_pdf", { request });
@@ -244,12 +246,35 @@ export async function pickArchiveFile(): Promise<string | null> {
     filters: [
       {
         name: "Archives",
-        extensions: ["zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "rar"],
+        extensions: ARCHIVE_EXTENSIONS,
       },
     ],
   });
   if (!result) return null;
   return Array.isArray(result) ? result[0] ?? null : result;
+}
+
+export async function pickDocumentPaths(): Promise<string[]> {
+  requireDesktop();
+  const result = await open({
+    multiple: true,
+    directory: false,
+    title: "Choose documents or spreadsheets",
+    filters: [{ name: "Documents and spreadsheets", extensions: [...DOCUMENT_EXTENSIONS, ...SHEET_EXTENSIONS] }],
+  });
+  if (!result) return [];
+  return Array.isArray(result) ? result : [result];
+}
+
+export async function convertDocuments(request: {
+  jobId: string;
+  inputs: string[];
+  outputDir: string | null;
+  documentFormat: string;
+  sheetFormat: string;
+}): Promise<JobOutcome> {
+  requireDesktop();
+  return invoke<JobOutcome>("convert_documents", { request });
 }
 
 export async function probeVideo(path: string): Promise<VideoProbe> {
@@ -330,8 +355,9 @@ export async function exportPdfDocument(request: {
   input: string;
   outputDir: string | null;
   fileName: string;
-  format: "txt" | "docx";
+  format: "txt" | "docx" | "png" | "jpg";
   ranges: string | null;
+  dpi?: number;
 }): Promise<JobOutcome> {
   requireDesktop();
   return invoke<JobOutcome>("export_document", { request });

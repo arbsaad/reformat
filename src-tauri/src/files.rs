@@ -37,23 +37,45 @@ pub fn sanitize_stem(raw: &str, fallback: &str) -> String {
     limited
 }
 
+/// Fill `{token}`s in one pass, so a token-like file name such as `{width}.jpg`
+/// is never expanded a second time. Unknown tokens are kept as written.
 pub fn render_template(template: &str, tokens: &[(&str, String)]) -> String {
-    let mut output = if template.trim().is_empty() {
-        "{name}".to_string()
+    let mut rest = if template.trim().is_empty() {
+        "{name}"
     } else {
-        template.to_string()
+        template
     };
-    for (key, value) in tokens {
-        output = output.replace(&format!("{{{key}}}"), value);
+    let mut output = String::with_capacity(rest.len());
+    while let Some(open) = rest.find('{') {
+        output.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let value = after.find('}').and_then(|close| {
+            tokens
+                .iter()
+                .find(|(key, _)| *key == &after[..close])
+                .map(|(_, value)| (close, value))
+        });
+        match value {
+            Some((close, value)) => {
+                output.push_str(value);
+                rest = &after[close + 1..];
+            }
+            None => {
+                output.push('{');
+                rest = after;
+            }
+        }
     }
+    output.push_str(rest);
     output
 }
 
 pub fn strip_known_extension(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     for ext in [
-        ".tar.bz2", ".tar.gz", ".tar.xz", ".jpeg", ".jpg", ".png", ".webp", ".pdf", ".zip", ".7z",
-        ".tar", ".tgz", ".tbz2", ".txz", ".gz", ".bz2", ".xz", ".rar", ".gif", ".docx", ".txt",
+        ".tar.bz2", ".tar.gz", ".tar.xz", ".jpeg", ".jpg", ".png", ".webp", ".heic", ".avif",
+        ".tiff", ".tif", ".pdf", ".zip", ".7z", ".tar", ".tgz", ".tbz2", ".txz", ".gz", ".bz2",
+        ".xz", ".rar", ".gif", ".docx", ".txt",
     ] {
         if lower.ends_with(ext) {
             return name[..name.len() - ext.len()].to_string();
@@ -115,4 +137,23 @@ pub fn validate_input_file(path: &str) -> Result<PathBuf, String> {
         return Err(format!("{} isn't a regular file.", display_name(path)));
     }
     Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_template;
+
+    #[test]
+    fn template_tokens_are_filled_once() {
+        let tokens = [
+            ("name", "{width}".to_string()),
+            ("width", "800".to_string()),
+        ];
+        assert_eq!(render_template("{name}-{width}w", &tokens), "{width}-800w");
+        assert_eq!(
+            render_template("{{name}} {nope}", &tokens),
+            "{{width}} {nope}"
+        );
+        assert_eq!(render_template("  ", &tokens), "{width}");
+    }
 }

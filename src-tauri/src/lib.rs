@@ -1,4 +1,5 @@
 mod archive;
+mod docs;
 mod files;
 mod job;
 mod media;
@@ -38,9 +39,13 @@ where
     joined
 }
 
+// Sync commands run on the main thread and freeze the window, so every
+// command that touches files goes through the blocking pool.
 #[tauri::command]
-fn probe_images(paths: Vec<String>) -> Vec<ImageProbe> {
-    catch_unwind(AssertUnwindSafe(|| media::probe_images(paths))).unwrap_or_else(|_| Vec::new())
+async fn probe_images(paths: Vec<String>) -> Vec<ImageProbe> {
+    blocking_job(move || Ok(media::probe_images(paths)))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -62,14 +67,13 @@ fn cancel_job(registry: State<'_, JobRegistry>, job_id: String) -> bool {
 }
 
 #[tauri::command]
-fn pdf_info(path: String) -> Result<PdfInfo, String> {
-    catch_unwind(AssertUnwindSafe(|| pdf::pdf_info(path))).unwrap_or_else(|_| Err(panic_message()))
+async fn pdf_info(path: String) -> Result<PdfInfo, String> {
+    blocking_job(move || pdf::pdf_info(path)).await
 }
 
 #[tauri::command]
-fn read_pdf_preview(path: String) -> Result<PdfPreview, String> {
-    catch_unwind(AssertUnwindSafe(|| pdf::read_pdf_preview(path)))
-        .unwrap_or_else(|_| Err(panic_message()))
+async fn read_pdf_preview(path: String) -> Result<PdfPreview, String> {
+    blocking_job(move || pdf::read_pdf_preview(path)).await
 }
 
 #[tauri::command]
@@ -138,17 +142,13 @@ async fn images_to_pdf(
 }
 
 #[tauri::command]
-fn archive_inspect(request: InspectRequest) -> Result<ArchiveInspection, String> {
-    catch_unwind(AssertUnwindSafe(|| archive::archive_inspect(request)))
-        .unwrap_or_else(|_| Err(panic_message()))
+async fn archive_inspect(request: InspectRequest) -> Result<ArchiveInspection, String> {
+    blocking_job(move || archive::archive_inspect(request)).await
 }
 
 #[tauri::command]
-fn plan_archive_extract(request: PlanRequest) -> Result<ExtractPlan, String> {
-    catch_unwind(AssertUnwindSafe(|| {
-        archive::plan_archive_extraction(request)
-    }))
-    .unwrap_or_else(|_| Err(panic_message()))
+async fn plan_archive_extract(request: PlanRequest) -> Result<ExtractPlan, String> {
+    blocking_job(move || archive::plan_archive_extraction(request)).await
 }
 
 #[tauri::command]
@@ -193,9 +193,8 @@ async fn test_archive(
 }
 
 #[tauri::command]
-fn probe_video(path: String) -> Result<VideoProbe, String> {
-    catch_unwind(AssertUnwindSafe(|| video::probe_video(path)))
-        .unwrap_or_else(|_| Err(panic_message()))
+async fn probe_video(path: String) -> Result<VideoProbe, String> {
+    blocking_job(move || video::probe_video(path)).await
 }
 
 #[tauri::command]
@@ -225,7 +224,25 @@ async fn export_document(
 }
 
 #[tauri::command]
-fn read_output_preview(path: String) -> Result<String, String> {
+async fn convert_documents(
+    app: AppHandle,
+    registry: State<'_, JobRegistry>,
+    request: docs::ConvertDocumentsRequest,
+) -> Result<JobOutcome, String> {
+    let job_id = request.job_id.clone();
+    let token = registry.start(&job_id);
+    let result =
+        blocking_job(move || docs::run_convert_documents(Some(&app), token, request)).await;
+    registry.finish(&job_id);
+    result
+}
+
+#[tauri::command]
+async fn read_output_preview(path: String) -> Result<String, String> {
+    blocking_job(move || read_output_preview_blocking(path)).await
+}
+
+fn read_output_preview_blocking(path: String) -> Result<String, String> {
     let candidate = std::path::PathBuf::from(&path);
     let metadata = std::fs::metadata(&candidate)
         .map_err(|_| "That output file isn't on disk anymore.".to_string())?;
@@ -324,6 +341,7 @@ pub fn run() {
             test_archive,
             probe_video,
             create_gif,
+            convert_documents,
             read_output_preview,
             reveal_in_finder,
             app_version

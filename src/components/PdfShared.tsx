@@ -189,11 +189,11 @@ const HELP_STEPS: Record<string, { title: string; detail: string }[]> = {
   ],
   organize: [
     { title: "Open a PDF", detail: "Reformat renders page thumbnails locally." },
-    { title: "Move pages", detail: "Drag, nudge, or reverse the whole deck." },
+    { title: "Arrange pages", detail: "Drag, rotate, remove, or reverse the deck." },
     { title: "Save a copy", detail: "Your original is never modified." },
   ],
   topdf: [
-    { title: "Add images", detail: "JPG, PNG, or WebP in any mix." },
+    { title: "Add images", detail: "JPG, PNG, WebP, HEIC, TIFF or RAW in any mix." },
     { title: "Choose a frame", detail: "A4, Letter, or pages that hug the image." },
     { title: "Build the PDF", detail: "High-quality JPEG pages, ready to share." },
   ],

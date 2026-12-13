@@ -12,7 +12,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tempfile::Builder as TempBuilder;
 
@@ -72,7 +72,11 @@ pub struct ReorderRequest {
     pub input: String,
     pub output_dir: Option<String>,
     pub file_name: String,
+    /// Original page numbers to keep, in their new order. Pages left out are removed.
     pub order: Vec<u32>,
+    /// Extra clockwise rotation in degrees for each entry of `order`; empty means none.
+    #[serde(default)]
+    pub rotations: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -105,6 +109,9 @@ pub struct ExportDocumentRequest {
     pub file_name: String,
     pub format: String,
     pub ranges: Option<String>,
+    /// Resolution for page images (png/jpg).
+    #[serde(default)]
+    pub dpi: Option<u32>,
 }
 
 pub fn pdf_info(path: String) -> Result<PdfInfo, String> {
@@ -495,10 +502,14 @@ fn parse_ranges(input: &str, page_count: usize) -> Result<Vec<(u32, u32)>, Strin
             continue;
         }
         let (start, end) = if let Some((left, right)) = piece.split_once('-') {
-            let start = left
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| format!("“{piece}” isn't a valid page range."))?;
+            // "-5" means from the first page, the same way "3-" runs to the last.
+            let start = if left.trim().is_empty() && !right.trim().is_empty() {
+                1
+            } else {
+                left.trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("“{piece}” isn't a valid page range."))?
+            };
             let end = if right.trim().is_empty() {
                 page_count as u32
             } else {
@@ -721,8 +732,8 @@ pub fn run_reorder(
     let mut doc = load_pdf(&request.input)?;
     materialize_inherited(&mut doc)?;
     let pages = doc.get_pages();
-    if request.order.len() != pages.len() {
-        return Err("The new page order is incomplete.".to_string());
+    if request.order.is_empty() {
+        return Err("Keep at least one page.".to_string());
     }
     let mut seen = HashSet::new();
     for page in &request.order {
@@ -730,11 +741,28 @@ pub fn run_reorder(
             return Err("The new page order isn't valid.".to_string());
         }
     }
+    if !request.rotations.is_empty()
+        && (request.rotations.len() != request.order.len()
+            || request.rotations.iter().any(|turn| turn % 90 != 0))
+    {
+        return Err("Pages can only be rotated in quarter turns.".to_string());
+    }
     let ordered: Vec<ObjectId> = request
         .order
         .iter()
         .filter_map(|page| pages.get(page).copied())
         .collect();
+    // `Rotate` is inheritable, so it was copied onto each page above.
+    for (page_id, turn) in ordered.iter().zip(&request.rotations) {
+        if *turn == 0 {
+            continue;
+        }
+        let page = doc
+            .get_dictionary_mut(*page_id)
+            .map_err(|_| "The PDF has a damaged page reference.".to_string())?;
+        let current = page.get(b"Rotate").and_then(Object::as_i64).unwrap_or(0);
+        page.set("Rotate", (current + turn).rem_euclid(360));
+    }
     emit_progress(
         app,
         &request.job_id,
@@ -1170,7 +1198,11 @@ pub fn run_images_to_pdf(
     })
 }
 
-fn write_bytes_atomically(target: &Path, bytes: &[u8], token: &AtomicBool) -> Result<u64, String> {
+pub(crate) fn write_bytes_atomically(
+    target: &Path,
+    bytes: &[u8],
+    token: &AtomicBool,
+) -> Result<u64, String> {
     check_cancel(token)?;
     let dir = target
         .parent()
@@ -1243,8 +1275,8 @@ pub fn run_export_document(
 ) -> Result<JobOutcome, String> {
     let started = Instant::now();
     let format = request.format.to_ascii_lowercase();
-    if format != "txt" && format != "docx" {
-        return Err("Choose text or Word as the export format.".to_string());
+    if !matches!(format.as_str(), "txt" | "docx" | "png" | "jpg") {
+        return Err("Choose Word, text, PNG or JPG as the export format.".to_string());
     }
     let doc = load_pdf(&request.input)?;
     let page_count = doc.get_pages().len();
@@ -1257,6 +1289,9 @@ pub fn run_export_document(
     };
     if page_numbers.is_empty() {
         return Err("Choose at least one page to export.".to_string());
+    }
+    if format == "png" || format == "jpg" {
+        return export_page_images(app, &token, &request, &format, &page_numbers, started);
     }
     emit_progress(
         app,
@@ -1354,6 +1389,116 @@ pub fn run_export_document(
             bytes,
             page_numbers.len(),
         )],
+        errors: vec![],
+        cancelled: false,
+        elapsed_ms: started.elapsed().as_millis(),
+    })
+}
+
+/// Render pages to PNG/JPG with macOS CoreGraphics through the helper, then
+/// publish them next to each other without overwriting anything.
+fn export_page_images(
+    app: Option<&AppHandle>,
+    token: &AtomicBool,
+    request: &ExportDocumentRequest,
+    ext: &str,
+    page_numbers: &[u32],
+    started: Instant,
+) -> Result<JobOutcome, String> {
+    let source = Path::new(&request.input);
+    let source_stem = source
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document".to_string());
+    let requested = if request.file_name.trim().is_empty() {
+        source_stem.clone()
+    } else {
+        request.file_name.clone()
+    };
+    let stem = sanitize_stem(&strip_known_extension(requested.trim()), &source_stem);
+    let dir = prepare_output_dir(source, request.output_dir.as_deref())?;
+    let staging = TempBuilder::new()
+        .prefix(".reformat-pages-")
+        .tempdir_in(&dir)
+        .map_err(|e| format!("Couldn't create a temporary folder: {e}"))?;
+    let total = page_numbers.len();
+    emit_progress(
+        app,
+        &request.job_id,
+        "pdf-export",
+        total,
+        0,
+        Some(display_name(&request.input)),
+        "running",
+    );
+    let args = [
+        "--mode".to_string(),
+        "pdf-images".to_string(),
+        "--input".to_string(),
+        request.input.clone(),
+        "--output-dir".to_string(),
+        staging.path().to_string_lossy().into_owned(),
+        "--pages".to_string(),
+        page_numbers
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        "--format".to_string(),
+        ext.to_string(),
+        "--dpi".to_string(),
+        request.dpi.unwrap_or(150).clamp(36, 600).to_string(),
+    ];
+    let run = crate::video::run_helper_job(
+        app,
+        &request.job_id,
+        "pdf-export",
+        &display_name(&request.input),
+        &args,
+        token,
+        (
+            Duration::from_secs(900),
+            "Rendering these pages took too long. Try fewer pages or a lower resolution.",
+        ),
+        "The PDF pages couldn't be rendered.",
+    )?;
+    if matches!(run, crate::video::HelperRun::Cancelled) {
+        return Ok(cancelled_job(
+            app,
+            &request.job_id,
+            "pdf-export",
+            total,
+            0,
+            vec![],
+            vec![],
+            started,
+        ));
+    }
+    let digits = page_numbers
+        .iter()
+        .max()
+        .map_or(1, |page| page.to_string().len());
+    let mut outputs = Vec::with_capacity(total);
+    for page in page_numbers {
+        let rendered = staging.path().join(format!("page-{page:05}.{ext}"));
+        let target = unique_output_path(&dir, &format!("{stem}-page-{page:0digits$}"), ext);
+        // A hard link never replaces an existing file, unlike rename.
+        fs::hard_link(&rendered, &target).map_err(|e| format!("Couldn't save page {page}: {e}"))?;
+        let bytes = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        outputs.push(output_from(&target, &request.input, bytes, 1));
+    }
+    emit_progress(
+        app,
+        &request.job_id,
+        "pdf-export",
+        total,
+        total,
+        None,
+        "finished",
+    );
+    Ok(JobOutcome {
+        job_id: request.job_id.clone(),
+        outputs,
         errors: vec![],
         cancelled: false,
         elapsed_ms: started.elapsed().as_millis(),
@@ -1484,6 +1629,8 @@ mod tests {
             parse_ranges("1-2, 4; 6-", 6).unwrap(),
             vec![(1, 2), (4, 4), (6, 6)]
         );
+        assert_eq!(parse_ranges("-3", 10).unwrap(), vec![(1, 3)]);
+        assert!(parse_ranges("-", 10).is_err());
         assert!(parse_ranges("0", 10).is_err());
         assert!(parse_ranges("4-2", 10).is_err());
         assert!(parse_ranges("11", 10).is_err());
@@ -1500,10 +1647,81 @@ mod tests {
             output_dir: Some(dir.path().to_string_lossy().into_owned()),
             file_name: "reordered.pdf".into(),
             order: vec![3, 1, 2],
+            rotations: vec![],
         };
         let outcome = run_reorder(None, Arc::new(AtomicBool::new(false)), request).unwrap();
         let heights = page_heights(Path::new(&outcome.outputs[0].path));
         assert_eq!(heights, vec![102, 100, 101]);
+    }
+
+    #[test]
+    fn organize_can_drop_and_rotate_pages() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("source.pdf");
+        make_pdf(&input, 3);
+        let request = |order: Vec<u32>, rotations: Vec<i64>| ReorderRequest {
+            job_id: "organize-test".into(),
+            input: input.to_string_lossy().into_owned(),
+            output_dir: Some(dir.path().to_string_lossy().into_owned()),
+            file_name: "organized.pdf".into(),
+            order,
+            rotations,
+        };
+        let token = || Arc::new(AtomicBool::new(false));
+        let outcome = run_reorder(None, token(), request(vec![3, 1], vec![90, -90])).unwrap();
+        let output = Path::new(&outcome.outputs[0].path);
+        assert_eq!(page_heights(output), vec![102, 100]);
+        let doc = Document::load(output).unwrap();
+        let rotations: Vec<i64> = doc
+            .page_iter()
+            .map(|id| {
+                let page = doc.get_dictionary(id).unwrap();
+                page.get(b"Rotate").and_then(Object::as_i64).unwrap()
+            })
+            .collect();
+        assert_eq!(rotations, vec![90, 270]);
+        assert!(run_reorder(None, token(), request(vec![], vec![])).is_err());
+        assert!(run_reorder(None, token(), request(vec![1], vec![45])).is_err());
+    }
+
+    #[test]
+    fn exports_pages_as_images_with_their_rotation() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("source.pdf");
+        make_pdf(&input, 3);
+        let rotated = run_reorder(
+            None,
+            Arc::new(AtomicBool::new(false)),
+            ReorderRequest {
+                job_id: "rotate".into(),
+                input: input.to_string_lossy().into_owned(),
+                output_dir: Some(dir.path().to_string_lossy().into_owned()),
+                file_name: "rotated.pdf".into(),
+                order: vec![1, 3],
+                rotations: vec![0, 90],
+            },
+        )
+        .unwrap();
+        let outcome = run_export_document(
+            None,
+            Arc::new(AtomicBool::new(false)),
+            ExportDocumentRequest {
+                job_id: "images".into(),
+                input: rotated.outputs[0].path.clone(),
+                output_dir: Some(dir.path().to_string_lossy().into_owned()),
+                file_name: String::new(),
+                format: "png".into(),
+                ranges: None,
+                dpi: Some(144),
+            },
+        )
+        .unwrap();
+        let names: Vec<_> = outcome.outputs.iter().map(|o| o.name.clone()).collect();
+        assert_eq!(names, vec!["rotated-page-1.png", "rotated-page-2.png"]);
+        let size = |index: usize| image::image_dimensions(&outcome.outputs[index].path).unwrap();
+        // 100×100 pt at 144 dpi, then 100×102 pt turned a quarter: 204×200.
+        assert_eq!(size(0), (200, 200));
+        assert_eq!(size(1), (204, 200));
     }
 
     #[test]
@@ -1686,6 +1904,7 @@ mod tests {
                 file_name: "pages.txt".into(),
                 format: "txt".into(),
                 ranges: Some("3, 1".into()),
+                dpi: None,
             },
         )
         .unwrap();
@@ -1714,6 +1933,7 @@ mod tests {
                     file_name: format!("speech.{extension}"),
                     format: format.into(),
                     ranges: None,
+                    dpi: None,
                 },
             )
             .unwrap();

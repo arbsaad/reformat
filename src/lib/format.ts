@@ -119,7 +119,7 @@ export function renderImageName(
     return key in tokens ? tokens[key] : match;
   });
   output = output.replace(/[\/\\:]/g, "-").replace(/\s+/g, " ").trim();
-  output = output.replace(/\.(jpe?g|png|webp|pdf)$/i, "");
+  output = output.replace(/\.(jpe?g|png|webp|heic|avif|tiff?|pdf)$/i, "");
   return `${output || stem}.${formatExtension(settings.format)}`;
 }
 
@@ -166,8 +166,24 @@ export const IMAGE_PRESETS = [
   },
 ];
 
+// JPG, PNG and WebP are decoded in Rust; the rest by macOS ImageIO through the helper.
+export const IMAGE_EXTENSIONS = [
+  "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", "gif", "jp2",
+  "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2",
+];
+export const ARCHIVE_EXTENSIONS = [
+  "zip", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "rar", "iso", "cpio", "xar", "pkg",
+];
+// Mirrors DOCUMENT_INPUTS and SHEET_INPUTS in src-tauri/src/docs.rs.
+export const DOCUMENT_EXTENSIONS = ["docx", "doc", "rtf", "odt", "html", "htm", "txt"];
+export const SHEET_EXTENSIONS = ["csv", "tsv", "xlsx", "xlsm", "xls", "ods", "json"];
+const DOCUMENT_PATTERN = new RegExp(`\\.(${DOCUMENT_EXTENSIONS.join("|")})$`, "i");
+const SHEET_PATTERN = new RegExp(`\\.(${SHEET_EXTENSIONS.join("|")})$`, "i");
+const IMAGE_PATTERN = new RegExp(`\\.(${IMAGE_EXTENSIONS.join("|")})$`, "i");
+const ARCHIVE_PATTERN = new RegExp(`\\.(${ARCHIVE_EXTENSIONS.join("|")})$`, "i");
+
 export function isImagePath(path: string): boolean {
-  return /\.(jpe?g|png|webp)$/i.test(path);
+  return IMAGE_PATTERN.test(path);
 }
 
 export function isPdfPath(path: string): boolean {
@@ -180,9 +196,10 @@ export function rangeInputError(input: string, pages: number): string | null {
   const pieces = normalized.split(/[,;]/).map((part) => part.trim()).filter(Boolean);
   if (pieces.length === 0) return "Enter at least one page or range.";
   for (const piece of pieces) {
-    const match = piece.match(/^(\d+)(?:\s*-\s*(\d*))?$/);
-    if (!match) return `“${piece}” isn't a valid page range.`;
-    const start = Number(match[1]);
+    // "-5" runs from the first page, "3-" to the last.
+    const match = piece.match(/^(\d*)(?:\s*-\s*(\d*))?$/);
+    if (!match || (match[1] === "" && !match[2])) return `“${piece}” isn't a valid page range.`;
+    const start = match[1] === "" ? 1 : Number(match[1]);
     const end =
       match[2] === undefined
         ? start
@@ -201,5 +218,13 @@ export function isVideoPath(path: string): boolean {
 }
 
 export function isArchivePath(path: string): boolean {
-  return /\.(zip|7z|tar|tar\.gz|tar\.bz2|tar\.xz|tgz|tbz2|txz|gz|bz2|xz|rar)$/i.test(path);
+  return ARCHIVE_PATTERN.test(path);
+}
+
+export function isDocumentPath(path: string): boolean {
+  return DOCUMENT_PATTERN.test(path);
+}
+
+export function isSheetPath(path: string): boolean {
+  return SHEET_PATTERN.test(path);
 }
