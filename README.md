@@ -20,7 +20,7 @@
     <a href="release/INSTALL.txt">Install notes</a>
   </p>
 
-  <img src="docs/demo.gif" alt="Reformat: images, PDFs, video to GIF, archives and dark mode" width="900" />
+  <img src="docs/demo.gif" alt="Reformat: images, documents and spreadsheets, PDF pages, video to GIF, archives and dark mode" width="900" />
 </div>
 
 ---
