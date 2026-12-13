@@ -51,7 +51,7 @@ fn target_arch() -> &'static str {
     std::env::consts::ARCH
 }
 
-fn helper_path() -> Result<PathBuf, String> {
+pub(crate) fn helper_path() -> Result<PathBuf, String> {
     let name = "reformat-video";
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -75,36 +75,34 @@ fn helper_path() -> Result<PathBuf, String> {
             return Ok(candidate);
         }
     }
-    Err("The video helper is missing from this build. Reinstall Reformat or rebuild the app with the Swift helper.".to_string())
+    Err("Reformat's macOS helper is missing from this build. Reinstall Reformat or rebuild the app with the Swift helper.".to_string())
 }
 
-fn run_probe_helper(command: &mut Command) -> Result<Output, String> {
+pub(crate) fn run_probe_helper(command: &mut Command) -> Result<Output, String> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Couldn't start the video helper: {e}"))?;
+        .map_err(|e| format!("Couldn't start the helper: {e}"))?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(_)) => {
                 return child
                     .wait_with_output()
-                    .map_err(|e| format!("Couldn't read the video helper result: {e}"));
+                    .map_err(|e| format!("Couldn't read the helper's result: {e}"));
             }
             Ok(None) => {
                 if started.elapsed() > Duration::from_secs(30) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(
-                        "The video took too long to inspect. It may be malformed.".to_string()
-                    );
+                    return Err("The file took too long to read. It may be malformed.".to_string());
                 }
                 thread::sleep(Duration::from_millis(60));
             }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("The video helper stopped unexpectedly: {error}"));
+                return Err(format!("The helper stopped unexpectedly: {error}"));
             }
         }
     }
@@ -176,13 +174,108 @@ fn temp_gif_path(dir: &Path) -> PathBuf {
     dir.join(format!(".reformat-video-{stamp}.part"))
 }
 
-fn drain_stderr(child: &mut std::process::Child) -> String {
-    let mut text = String::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        use std::io::Read;
-        let _ = stderr.read_to_string(&mut text);
+pub(crate) enum HelperRun {
+    Finished,
+    Cancelled,
+}
+
+/// Run the native helper, forwarding its `PROGRESS done/total` lines as job
+/// progress. It is killed on cancel or after `timeout`; a failed run returns
+/// the helper's own message, or `failure` when it printed none.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_helper_job(
+    app: Option<&AppHandle>,
+    job_id: &str,
+    tool: &str,
+    current: &str,
+    args: &[String],
+    token: &AtomicBool,
+    timeout: (Duration, &str),
+    failure: &str,
+) -> Result<HelperRun, String> {
+    let mut child = Command::new(helper_path()?)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Couldn't start Reformat's macOS helper: {e}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Couldn't read the helper's output.".to_string())?;
+    let mut stderr = child.stderr.take();
+    let (tx, rx) = mpsc::channel::<String>();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    // Drained on its own thread so a chatty helper can never block on a full pipe.
+    let stderr_reader = thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(stream) = stderr.as_mut() {
+            use std::io::Read;
+            let _ = stream.read_to_string(&mut text);
+        }
+        text
+    });
+    let started = Instant::now();
+    let stop = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let status = loop {
+        while let Ok(line) = rx.try_recv() {
+            let progress = line
+                .strip_prefix("PROGRESS ")
+                .and_then(|rest| rest.split_once('/'))
+                .and_then(|(done, total)| Some((done.parse().ok()?, total.parse().ok()?)));
+            if let Some((done, total)) = progress {
+                emit_progress(
+                    app,
+                    job_id,
+                    tool,
+                    total,
+                    done,
+                    Some(current.to_string()),
+                    "running",
+                );
+            }
+        }
+        if token.load(Ordering::SeqCst) {
+            stop(&mut child);
+            let _ = reader.join();
+            let _ = stderr_reader.join();
+            return Ok(HelperRun::Cancelled);
+        }
+        if started.elapsed() > timeout.0 {
+            stop(&mut child);
+            let _ = reader.join();
+            let _ = stderr_reader.join();
+            return Err(timeout.1.to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(80)),
+            Err(error) => {
+                stop(&mut child);
+                let _ = reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("The helper stopped unexpectedly: {error}"));
+            }
+        }
+    };
+    let _ = reader.join();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            failure.to_string()
+        } else {
+            detail.to_string()
+        });
     }
-    text
+    Ok(HelperRun::Finished)
 }
 
 pub fn run_create_gif(
@@ -206,12 +299,14 @@ pub fn run_create_gif(
     let target = unique_output_path(&output_dir, &stem, "gif");
     let width = request.width.clamp(160, 1280);
     let fps = request.fps.clamp(4.0, 20.0);
-    let duration = request.duration.clamp(0.15, MAX_GIF_SECONDS);
+    // The helper stops at MAX_GIF_FRAMES, so a longer clip would be cut short.
+    let duration = request
+        .duration
+        .clamp(0.15, MAX_GIF_SECONDS.min(MAX_GIF_FRAMES as f64 / fps));
     let start = request.start.max(0.0);
     let estimated_frames = ((duration * fps).round() as u32).clamp(1, MAX_GIF_FRAMES);
     let total = estimated_frames as usize;
     let temp_path = temp_gif_path(&output_dir);
-    let helper = helper_path()?;
 
     emit_progress(
         app,
@@ -223,79 +318,51 @@ pub fn run_create_gif(
         "running",
     );
 
-    let mut child = Command::new(&helper)
-        .args([
-            "--mode".to_string(),
-            "gif".to_string(),
-            "--input".to_string(),
-            request.input.clone(),
-            "--output".to_string(),
-            temp_path.to_string_lossy().into_owned(),
-            "--start".to_string(),
-            format!("{start:.3}"),
-            "--duration".to_string(),
-            format!("{duration:.3}"),
-            "--fps".to_string(),
-            format!("{fps:.2}"),
-            "--width".to_string(),
-            width.to_string(),
-            "--loop".to_string(),
-            if request.r#loop {
-                "true".to_string()
-            } else {
-                "false".to_string()
-            },
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Couldn't start the video helper: {e}"))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Couldn't read the video helper output.".to_string())?;
-    let (tx, rx) = mpsc::channel::<String>();
-    let reader = thread::spawn(move || {
-        let lines = BufReader::new(stdout).lines();
-        for line in lines.map_while(Result::ok) {
-            let _ = tx.send(line);
-        }
-    });
-
-    let mut completed = 0usize;
-    let status = loop {
-        while let Ok(line) = rx.try_recv() {
-            if let Some(rest) = line.strip_prefix("PROGRESS ") {
-                if let Some((done, reported_total)) = rest.split_once('/') {
-                    if let (Ok(done), Ok(reported_total)) =
-                        (done.parse::<usize>(), reported_total.parse::<usize>())
-                    {
-                        completed = done;
-                        emit_progress(
-                            app,
-                            &request.job_id,
-                            "video-to-gif",
-                            reported_total,
-                            completed,
-                            Some(display_name(&request.input)),
-                            "running",
-                        );
-                    }
-                }
-            }
-        }
-        if token.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
+    let args = [
+        "--mode".to_string(),
+        "gif".to_string(),
+        "--input".to_string(),
+        request.input.clone(),
+        "--output".to_string(),
+        temp_path.to_string_lossy().into_owned(),
+        "--start".to_string(),
+        format!("{start:.3}"),
+        "--duration".to_string(),
+        format!("{duration:.3}"),
+        "--fps".to_string(),
+        format!("{fps:.2}"),
+        "--width".to_string(),
+        width.to_string(),
+        "--loop".to_string(),
+        if request.r#loop {
+            "true".to_string()
+        } else {
+            "false".to_string()
+        },
+    ];
+    let run = run_helper_job(
+        app,
+        &request.job_id,
+        "video-to-gif",
+        &display_name(&request.input),
+        &args,
+        &token,
+        (
+            Duration::from_secs(300),
+            "Making this GIF took too long. Try a shorter clip or fewer frames.",
+        ),
+        "The GIF couldn't be created from this video.",
+    );
+    match run {
+        Ok(HelperRun::Finished) => {}
+        Ok(HelperRun::Cancelled) => {
             let _ = fs::remove_file(&temp_path);
             emit_progress(
                 app,
                 &request.job_id,
                 "video-to-gif",
                 total,
-                completed,
+                0,
                 None,
                 "cancelled",
             );
@@ -307,46 +374,13 @@ pub fn run_create_gif(
                 elapsed_ms: started.elapsed().as_millis(),
             });
         }
-        if started.elapsed() > Duration::from_secs(300) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
+        Err(error) => {
             let _ = fs::remove_file(&temp_path);
-            return Err(
-                "Making this GIF took too long. Try a shorter clip or fewer frames.".to_string(),
-            );
+            return Err(error);
         }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(80)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = fs::remove_file(&temp_path);
-                let _ = reader.join();
-                return Err(format!("The video helper stopped unexpectedly: {error}"));
-            }
-        }
-    };
-
-    let stderr = drain_stderr(&mut child);
-    let _ = reader.join();
-    while let Ok(line) = rx.try_recv() {
-        if line.starts_with("PROGRESS ") {
-            completed = total;
-        }
-    }
-    if !status.success() {
-        let _ = fs::remove_file(&temp_path);
-        let detail = stderr.trim();
-        return Err(if detail.is_empty() {
-            "The GIF couldn't be created from this video.".to_string()
-        } else {
-            detail.to_string()
-        });
     }
     if !temp_path.is_file() {
-        return Err("The video helper finished without writing a GIF.".to_string());
+        return Err("The helper finished without writing a GIF.".to_string());
     }
     let bytes = fs::metadata(&temp_path)
         .map_err(|e| format!("Couldn't inspect the GIF: {e}"))?
@@ -359,7 +393,7 @@ pub fn run_create_gif(
             &request.job_id,
             "video-to-gif",
             total,
-            completed,
+            total,
             None,
             "cancelled",
         );

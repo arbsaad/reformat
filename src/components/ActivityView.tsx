@@ -33,6 +33,7 @@ const TOOL_META: Record<string, { label: string; icon: typeof ImageIcon }> = {
   "archive-create": { label: "Archive", icon: Archive },
   "archive-extract": { label: "Archive", icon: Archive },
   "archive-test": { label: "Archive", icon: Archive },
+  documents: { label: "Documents", icon: FileText },
 };
 
 function StatusMark({ status }: { status: ActivityEntry["status"] }) {

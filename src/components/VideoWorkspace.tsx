@@ -122,16 +122,18 @@ export function VideoWorkspace() {
     return () => window.removeEventListener("reformat:pick", onPick);
   }, [chooseVideo]);
 
-  const estimatedFrames = Math.max(1, Math.round(duration * fps));
-  const canMake = Boolean(video && !busy && duration >= 0.15 && start >= 0 && start < video.duration);
+  // The GIF helper stops at 300 frames and 30 seconds, so cap the clip up front.
+  const maxDuration = Math.min(30, 300 / fps, video ? Math.max(0.15, video.duration - start) : 30);
+  const clip = Math.min(duration, maxDuration);
+  const estimatedFrames = Math.max(1, Math.round(clip * fps));
+  const canMake = Boolean(video && !busy && clip >= 0.15 && start >= 0 && start < video.duration);
   const maxStart = video ? Math.max(0, video.duration - 0.15) : 0;
-  const maxDuration = video ? Math.max(0.15, video.duration - start) : 30;
 
   const makeGif = async () => {
     if (!video || !canMake) return;
     const id = uid();
     const safeStart = Math.min(start, maxStart);
-    const safeDuration = Math.min(Math.max(duration, 0.15), Math.max(0.15, video.duration - safeStart));
+    const safeDuration = Math.min(Math.max(clip, 0.15), Math.max(0.15, video.duration - safeStart));
     setJobId(id);
     setResult(null);
     startExternalJob({
@@ -253,8 +255,8 @@ export function VideoWorkspace() {
                       </button>
                     </div>
                     <div className="video-range-summary">
-                      <span>{formatTime(start)} → {formatTime(Math.min(video.duration, start + duration))}</span>
-                      <span>{duration.toFixed(1)} seconds · {estimatedFrames} frames</span>
+                      <span>{formatTime(start)} → {formatTime(Math.min(video.duration, start + clip))}</span>
+                      <span>{clip.toFixed(1)} seconds · {estimatedFrames} frames</span>
                     </div>
                   </div>
                 </div>
@@ -274,8 +276,8 @@ export function VideoWorkspace() {
                     </label>
                     <label className="clip-field">
                       <span>Length</span>
-                      <div className="clip-input"><input type="number" min={0.15} max={maxDuration} step={0.1} value={duration} onChange={(event) => setDuration(Number(event.target.value) || 0.15)} /><span>sec</span></div>
-                      <small>{formatTime(duration)}</small>
+                      <div className="clip-input"><input type="number" min={0.15} max={maxDuration} step={0.1} value={clip} onChange={(event) => setDuration(Number(event.target.value) || 0.15)} /><span>sec</span></div>
+                      <small>{formatTime(clip)}</small>
                     </label>
                     <div className="clip-field">
                       <span>Quick pick</span>
@@ -342,7 +344,7 @@ export function VideoWorkspace() {
                   <input className="text-input" value={fileName} onChange={(event) => setFileName(event.target.value)} spellCheck={false} />
                 </div>
                 <div className="video-summary">
-                  <div><span>Clip</span><strong>{video ? `${duration.toFixed(1)}s` : "—"}</strong></div>
+                  <div><span>Clip</span><strong>{video ? `${clip.toFixed(1)}s` : "—"}</strong></div>
                   <div><span>Frames</span><strong>{video ? estimatedFrames : "—"}</strong></div>
                   <div><span>Size</span><strong>{video ? `${width}px` : "—"}</strong></div>
                   <div><span>Loop</span><strong>{loop ? "Yes" : "Once"}</strong></div>

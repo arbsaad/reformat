@@ -40,11 +40,13 @@ export async function renderThumbnail(
   pageNumber: number,
   canvas: HTMLCanvasElement,
   maxWidth = 168,
+  extraRotation = 0,
 ): Promise<ThumbnailHandle> {
   const page = await pdf.getPage(pageNumber);
-  const baseViewport = page.getViewport({ scale: 1 });
+  const rotation = (((page.rotate + extraRotation) % 360) + 360) % 360;
+  const baseViewport = page.getViewport({ scale: 1, rotation });
   const scale = maxWidth / baseViewport.width;
-  const viewport = page.getViewport({ scale });
+  const viewport = page.getViewport({ scale, rotation });
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
   canvas.height = Math.max(1, Math.floor(viewport.height * ratio));

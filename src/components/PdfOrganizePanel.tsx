@@ -6,6 +6,8 @@ import {
   ChevronRight,
   FileText,
   RotateCcw,
+  RotateCw,
+  Trash2,
 } from "lucide-react";
 import { useWorkbench } from "../store/workbench";
 import { openPdfDocument, renderThumbnail } from "../lib/pdfPreview";
@@ -14,7 +16,7 @@ import { humanBytes } from "../lib/format";
 import { DestinationPicker, DropZone } from "./ui";
 import { PdfHelpCard, PdfInspectorFooter, PlainField, SinglePdfCard } from "./PdfShared";
 
-function PageThumbnail({ pdf, pageNumber }: { pdf: any; pageNumber: number }) {
+function PageThumbnail({ pdf, pageNumber, rotation }: { pdf: any; pageNumber: number; rotation: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -41,7 +43,7 @@ function PageThumbnail({ pdf, pageNumber }: { pdf: any; pageNumber: number }) {
     let cancelled = false;
     let handle: { cancel: () => void } | null = null;
     setState("loading");
-    renderThumbnail(pdf, pageNumber, canvasRef.current, 190)
+    renderThumbnail(pdf, pageNumber, canvasRef.current, 190, rotation)
       .then(async (thumbnail) => {
         handle = thumbnail;
         if (cancelled) {
@@ -58,7 +60,7 @@ function PageThumbnail({ pdf, pageNumber }: { pdf: any; pageNumber: number }) {
       cancelled = true;
       handle?.cancel();
     };
-  }, [pdf, pageNumber, visible]);
+  }, [pdf, pageNumber, visible, rotation]);
 
   return (
     <div className="page-canvas" ref={hostRef}>
@@ -89,6 +91,9 @@ export function PdfOrganizePanel() {
   const [fileName, setFileName] = usePersistentState("reformat.organize-name.v1", "reordered.pdf");
   const [pdf, setPdf] = useState<any>(null);
   const [pages, setPages] = useState<number[]>([]);
+  const [pageCount, setPageCount] = useState(0);
+  // Extra clockwise quarter turns, keyed by original page number.
+  const [rotations, setRotations] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -96,13 +101,18 @@ export function PdfOrganizePanel() {
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const isThisJob = activePdfJob?.tool === "pdf-organize";
   const busy = isPdfBusy;
-  const dirty = pages.some((page, index) => page !== index + 1);
+  const turnOf = (page: number) => ((rotations[page] ?? 0) % 360 + 360) % 360;
+  const removed = pageCount - pages.length;
+  const dirty =
+    removed > 0 || pages.some((page, index) => page !== index + 1 || turnOf(page) !== 0);
 
   useEffect(() => {
     let disposed = false;
     let opened: any = null;
     setPdf(null);
     setPages([]);
+    setPageCount(0);
+    setRotations({});
     setError(null);
     if (!organizeFile || organizeFile.status === "error") {
       setLoading(false);
@@ -127,6 +137,7 @@ export function PdfOrganizePanel() {
       opened = document;
       setPdf(document);
       setPages(Array.from({ length: preview.pageCount }, (_, index) => index + 1));
+      setPageCount(preview.pageCount);
       setLoading(false);
     })().catch((reason) => {
       if (!disposed) {
@@ -156,8 +167,18 @@ export function PdfOrganizePanel() {
     if (!busy) setPages((prev) => [...prev].reverse());
   };
 
+  const rotate = (page: number) => {
+    if (!busy) setRotations((prev) => ({ ...prev, [page]: turnOf(page) + 90 }));
+  };
+
+  const remove = (page: number) => {
+    if (!busy && pages.length > 1) setPages((prev) => prev.filter((item) => item !== page));
+  };
+
   const reset = () => {
-    if (!busy) setPages((prev) => prev.map((_, index) => index + 1));
+    if (busy) return;
+    setPages(Array.from({ length: pageCount }, (_, index) => index + 1));
+    setRotations({});
   };
 
   return (
@@ -188,10 +209,10 @@ export function PdfOrganizePanel() {
                   <div className="card-title">
                     Pages <span className="card-count">{pages.length || organizeFile.pages}</span>
                   </div>
-                  <div className="card-sub">Drag a page, or use its arrows. Nothing is changed until you save.</div>
+                  <div className="card-sub">Drag, rotate, or remove pages. Nothing is changed until you save.</div>
                 </div>
                 <div className="card-actions">
-                  {dirty && <span className="unsaved-pill">Unsaved order</span>}
+                  {dirty && <span className="unsaved-pill">Unsaved changes{removed > 0 ? ` · ${removed} removed` : ""}</span>}
                   <button className="small-button" onClick={reverse} disabled={busy || !pages.length}>
                     <RotateCcw size={13} /> Reverse
                   </button>
@@ -271,9 +292,25 @@ export function PdfOrganizePanel() {
                           >
                             <ChevronRight size={13} />
                           </button>
+                          <button
+                            onClick={() => rotate(pageNumber)}
+                            disabled={busy}
+                            aria-label={`Rotate page ${pageNumber} clockwise`}
+                            title="Rotate 90°"
+                          >
+                            <RotateCw size={11} />
+                          </button>
+                          <button
+                            onClick={() => remove(pageNumber)}
+                            disabled={busy || pages.length === 1}
+                            aria-label={`Remove page ${pageNumber}`}
+                            title="Remove page"
+                          >
+                            <Trash2 size={11} />
+                          </button>
                         </div>
                       </div>
-                      <PageThumbnail pdf={pdf} pageNumber={pageNumber} />
+                      <PageThumbnail pdf={pdf} pageNumber={pageNumber} rotation={turnOf(pageNumber)} />
                     </div>
                   ))}
                 </div>
@@ -317,8 +354,8 @@ export function PdfOrganizePanel() {
                 <span>pages</span>
               </div>
               <div className="organize-summary-item">
-                <strong>{dirty ? "New" : "Same"}</strong>
-                <span>order</span>
+                <strong>{dirty ? "Edited" : "None"}</strong>
+                <span>changes</span>
               </div>
               <div className="organize-summary-item">
                 <strong>{busy ? "…" : "Ready"}</strong>
@@ -327,16 +364,16 @@ export function PdfOrganizePanel() {
             </div>
             <div className="info-box">
               <span className="info-box-icon"><FileText size={15} /></span>
-              <p>Reformat keeps page content intact and rebuilds the document around your new sequence. Links and form fields stay with their pages.</p>
+              <p>Reformat keeps page content intact and rebuilds the document around your new sequence. Rotation is lossless, and removed pages are left out of the copy only.</p>
             </div>
           </div>
           <PdfInspectorFooter tool="pdf-organize" outcome={pdfLastOutcomes.organize}>
             <button
               className="primary-button"
-              onClick={() => void saveOrganizedPdf(pages, fileName)}
+              onClick={() => void saveOrganizedPdf(pages, pages.map(turnOf), fileName)}
               disabled={!organizeFile || organizeFile.status === "error" || !pages.length || busy}
             >
-              <span>{dirty ? "Save new page order" : "Save a copy"}</span>
+              <span>{dirty ? "Save organized copy" : "Save a copy"}</span>
               <span className="primary-arrow"><ArrowRight size={16} /></span>
             </button>
             {isThisJob && <div className="job-inline-note">Saving a fresh, reordered document…</div>}

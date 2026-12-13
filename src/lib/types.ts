@@ -1,6 +1,6 @@
-export type View = "images" | "pdf" | "video" | "archives" | "activity";
+export type View = "images" | "pdf" | "video" | "archives" | "documents" | "activity";
 export type PdfMode = "merge" | "split" | "organize" | "topdf" | "export" | "compress";
-export type OutputFormat = "jpeg" | "png" | "webp";
+export type OutputFormat = "jpeg" | "png" | "webp" | "heic" | "avif" | "tiff";
 export type Theme = "light" | "dark";
 export type ResizeMode = "none" | "fit" | "cover" | "stretch";
 export type QueueStatus = "ready" | "running" | "done" | "error" | "cancelled";
@@ -231,6 +231,6 @@ export interface ArchiveFormatInfo {
 }
 
 export interface PendingDrop {
-  target: "video" | "archives" | "pdf-export";
+  target: "video" | "archives" | "documents" | "pdf-export";
   paths: string[];
 }
