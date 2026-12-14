@@ -26,13 +26,16 @@ dependency graph and license texts are available in `package-lock.json` and
 | Rust `sevenz-rust` crate | Apache-2.0 |
 | Rust `walkdir` crate | MIT / Unlicense |
 | Rust `tempfile` crate | MIT / Apache-2.0 |
+| Rust `calamine` crate | MIT |
+| Rust `encoding_rs` crate | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 
 ## Apple frameworks
 
-The Video → GIF helper uses AVFoundation, CoreGraphics, ImageIO and
-UniformTypeIdentifiers, which are part of macOS. RAR extraction uses the
-system-provided `/usr/bin/bsdtar` (libarchive). Reformat does not bundle a
-separate libarchive copy.
+The Swift helper uses AVFoundation, AppKit, CoreGraphics, ImageIO and
+UniformTypeIdentifiers, which are part of macOS. Document conversion uses the
+system-provided `/usr/bin/textutil`. RAR, ISO, CPIO and XAR/PKG extraction uses
+the system-provided `/usr/bin/bsdtar` (libarchive). Reformat does not bundle a
+separate copy of either.
 
 ## Test fixtures
 
