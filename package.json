@@ -1,6 +1,6 @@
 {
   "name": "reformat",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A friendly, local-first file workbench for macOS \u2014 images, PDFs, GIFs, and archives",
   "scripts": {
     "dev": "vite",

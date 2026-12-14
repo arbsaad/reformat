@@ -15,12 +15,13 @@ Only the files and folders you explicitly select through a native dialog or drag
 - image headers before decoding, then the pixel data when you run a conversion;
 - PDF structure, pages and selectable text when you merge, split, organize, compress, preview or export it;
 - video metadata and frames through macOS AVFoundation when you make a GIF;
-- archive listings and entry data when you inspect, test or unpack an archive. RAR extraction is handled by the system `bsdtar` process.
+- documents and spreadsheets when you convert them. Documents are read by the system `textutil` process, which is told not to load anything a web page links to;
+- archive listings and entry data when you inspect, test or unpack an archive. RAR, ISO, CPIO and PKG extraction is handled by the system `bsdtar` process.
 
 ## What Reformat stores
 
 - **Settings and activity:** themes, density, pinned tools, recent tools, output folders, conversion recipes, archive preferences and a local history of output names/paths. Stored in the webview's `localStorage` on this Mac. Clear activity with **Recent work → Clear history**.
-- **Temporary files:** images, PDFs and GIFs are written as hidden `.reformat-*` files in the destination and renamed into place on success. Archive extraction stages into a hidden `.reformat-extract-*` folder in the destination before validation and merge. Temporary files are removed on failure or cancellation.
+- **Temporary files:** images, PDFs, GIFs, documents and spreadsheets are written as hidden `.reformat-*` files in the destination and renamed into place on success. Document conversion also uses a private folder in the system temporary directory for intermediate files. Archive extraction stages into a hidden `.reformat-extract-*` folder in the destination before validation and merge. Temporary files are removed on failure or cancellation.
 - **Passwords:** archive passwords stay in memory for the current operation. They are not written to `localStorage`, settings files or activity.
 - **No file content** is copied into history or settings.
 
