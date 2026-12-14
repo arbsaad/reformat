@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-14
 
 ### Added
 
@@ -19,6 +19,21 @@
 - Cancel now stops in the middle of a large archive entry or compressed stream instead of waiting for it to finish (extract, create and test)
 - Video → GIF no longer silently cuts a clip short at 300 frames; the clip length is capped up front and the UI shows it
 - Output names are filled in one pass, so a file named like a token (`{width}.jpg`) can't be expanded twice and the preview matches the result
+
+## 1.1.0 — 2026-11-24
+
+### Added
+
+- Video → GIF: trim a moment from MP4, MOV or M4V with Apple's AVFoundation engine, at 8, 12 or 15 fps and 480, 640 or 720 px, looping or playing once
+- Archives: create ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2 and XZ; inspect, test and unpack them, plus RAR
+- Archive safety: staged extraction, path traversal and symlink protection, conflict policies, selective extraction and adjustable size and file limits
+- PDF export: turn selectable PDF text into a `.docx` or `.txt` file, for all pages or a page range
+- Command palette: `⌘K` searches tools, PDF modes and recent output files
+- Pinned tools, recent tools, and comfortable or compact density
+
+### Changed
+
+- A friendlier interface: a warm light theme, a real dark theme and simpler labels
 
 ## 1.0.0 — 2026-11-24
 
