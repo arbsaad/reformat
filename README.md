@@ -23,21 +23,19 @@
   <img src="docs/demo.gif" alt="Reformat: images, documents and spreadsheets, PDF pages, video to GIF, archives and dark mode" width="900" />
 </div>
 
----
-
 ## Why Reformat
 
-Most weeks bring the same handful of file chores. Phone photos need to be JPGs for a website. A contract arrives as three separate PDFs. Someone sends a spreadsheet as `.xls` when you need a CSV. A screen recording would be easier to share as a GIF. Each job usually means a different website or app, and plenty of them want you to upload the file first.
+The same few file chores come up most weeks. Phone photos need to be JPGs for a website. A contract arrives as three separate PDFs. Someone sends a spreadsheet as `.xls` when you need a CSV. A screen recording would be easier to share as a GIF. Each job usually means a different website or app, and plenty of them want you to upload the file first.
 
-Reformat puts those jobs in one calm window. It runs entirely on your Mac, using Rust and the frameworks macOS already has, so there's no account, nothing leaves your computer, and the app never phones home. Every job writes a new file and leaves the original exactly as it was.
+Reformat does all of them in one window. It runs entirely on your Mac, using Rust and the frameworks macOS already has, so there's no account and nothing leaves your computer. Every job writes a new file and leaves the original exactly as it was.
 
 ## New in 1.2
 
-- **Documents and spreadsheets.** A new tool turns Word, RTF, ODT, web pages and text files into PDF, Word and more, and moves spreadsheets between Excel, ODS, CSV, TSV and JSON.
+- **Documents and spreadsheets.** There's a new tool for these. It turns Word, RTF, ODT, web pages and text files into PDF, Word and more, and moves spreadsheets between Excel, ODS, CSV, TSV and JSON.
 - **iPhone photos and camera RAW.** HEIC, AVIF, TIFF and most RAW files now open in the image converter, and you can save as HEIC, AVIF or TIFF.
 - **Rotate and remove PDF pages**, and save pages as PNG or JPG images.
 - **More archives to unpack**: ISO disk images, CPIO and PKG installers.
-- **Steadier with big files.** The window stays responsive while large files load, and Cancel takes effect straight away, even halfway through a large archive.
+- **Better with big files.** The window stays responsive while large files load, and Cancel works straight away, even halfway through a large archive.
 
 The full list is in the [changelog](CHANGELOG.md).
 
@@ -49,11 +47,11 @@ Drop in a batch of photos and convert them all at once to JPG, PNG, WebP, HEIC, 
 
 ### Documents and spreadsheets
 
-Turn a Word document, RTF, ODT, web page or text file into a PDF, Word, ODT, RTF, HTML or plain-text file. Spreadsheets move between Excel (XLSX and XLS), ODS, CSV, TSV and JSON. An Excel file keeps all of its sheets, CSV files can use commas, semicolons or tabs, and values such as ZIP codes and phone numbers keep their leading zeros. You can drop documents and spreadsheets in together; each kind gets its own output format.
+Turn a Word document, RTF, ODT, web page or text file into a PDF, Word, ODT, RTF, HTML or plain-text file. Spreadsheets move between Excel (XLSX and XLS), ODS, CSV, TSV and JSON. An Excel file keeps all of its sheets, CSV files can use commas, semicolons or tabs, and values such as ZIP codes and phone numbers keep their leading zeros. You can drop documents and spreadsheets in together and pick an output format for each kind.
 
 ### PDFs
 
-Merge files in the order you choose, split out every page or just the ranges you need, and rearrange, rotate or remove pages while looking at real thumbnails. You can also build a PDF from images, tidy one up without lowering its quality, pull its text into Word or a text file, or save every page as a PNG or JPG. Page ranges read naturally: `1-3, 5`, `6-` for "to the end" and `-3` for "from the start".
+Merge files in the order you choose, split out every page or just the ranges you need, and rearrange, rotate or remove pages while looking at thumbnails of them. You can also build a PDF from images, tidy one up without lowering its quality, pull its text into Word or a text file, or save every page as a PNG or JPG. You can type page ranges as `1-3, 5`, `6-` for "to the end" and `-3` for "from the start".
 
 ### Video to GIF
 
@@ -63,7 +61,7 @@ Open an MP4, MOV or M4V, pick the moment, and choose the frame rate (8, 12 or 15
 
 Create ZIP, 7Z, TAR (plain, gzip, bzip2 or xz), GZIP, BZIP2 or XZ archives, with an optional password for ZIP and 7Z. Before you unpack anything you can look inside, test it, pick just the files you want, and decide what happens if a file already exists. RAR, ISO disk images, CPIO and PKG installers can be unpacked as well.
 
-### Small things that help
+### Shortcuts and extras
 
 - Drop files anywhere in the window and they go to the right tool.
 - `⌘K` opens a command palette for tools, actions and recent files. `⌘O` opens the current tool's file picker.
@@ -97,7 +95,7 @@ Create ZIP, 7Z, TAR (plain, gzip, bzip2 or xz), GZIP, BZIP2 or XZ archives, with
 2. Open it and drag **Reformat** into **Applications**.
 3. The first time you open it, Control-click Reformat and choose **Open**.
 
-That extra step is needed because the app is ad-hoc signed but not notarized: it isn't signed with an Apple Developer certificate. If macOS still won't open it, clear the download's quarantine flag:
+You need that extra step because the app is ad-hoc signed but not notarized: I haven't signed it with an Apple Developer certificate. If macOS still won't open it, clear the download's quarantine flag:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Reformat.app
@@ -116,13 +114,13 @@ Reformat needs macOS 11 or newer. The download is built for Apple Silicon; on an
 | **Video** | MP4, MOV, M4V | GIF |
 | **Archives** | ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ, RAR, ISO, CPIO, XAR/PKG | ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, GZIP, BZIP2, XZ |
 
-JPG, PNG and WebP are handled in Rust. Other image formats go through macOS's own image engine, so what opens depends a little on your macOS version (AVIF needs a recent one). Wide-colour photos, like the ones an iPhone takes, are converted to standard sRGB so their colours survive the trip. Documents are converted with macOS's built-in `textutil`, and RAR, ISO, CPIO and PKG are read with macOS's own `bsdtar`.
+JPG, PNG and WebP are handled in Rust. Other image formats go through macOS's own image engine, so what opens depends a little on your macOS version (AVIF needs a recent one). Wide-colour photos, like the ones an iPhone takes, are converted to standard sRGB so their colours still look right. Documents are converted with macOS's built-in `textutil`, and RAR, ISO, CPIO and PKG are read with macOS's own `bsdtar`.
 
-## Your files stay yours
+## Privacy and safety
 
 - **Nothing leaves your Mac.** There's no telemetry, account, analytics or update check, and the app's content security policy blocks remote scripts, fonts and connections. Web pages you convert never load outside images or links. The [privacy notes](PRIVACY.md) have the details.
 - **Originals are never changed.** Every job writes a new file, results only appear once they're complete, and if a file with the same name exists the new one gets a number instead of replacing it.
-- **One bad file doesn't spoil a batch.** A damaged image, PDF or document is marked with an error and the rest carry on.
+- **One bad file doesn't stop a batch.** A damaged image, PDF or document gets marked with an error and the rest carry on.
 - **Archives are unpacked carefully.** Files go into a private staging folder first. Paths that try to escape the destination (absolute paths, `..`, symlink tricks) are refused, and unpacking stops if an archive tries to grow past 4 GB or 100,000 files. You can raise those limits for archives you trust.
 
 <details>
@@ -177,7 +175,7 @@ The app and DMG end up in `src-tauri/target/release/bundle/`. `npm run dev` star
 
 ### How it fits together
 
-The interface is React and TypeScript. It talks to a Rust backend through Tauri commands, and a small Swift helper does the work that needs Apple frameworks: video frames, ImageIO formats, PDF page rendering and document layout. Each job gets an ID and a cancel token, runs off the main thread, and reports progress back to the window. Per-file errors travel with the result, so one bad file never hides the rest of a batch.
+The interface is React and TypeScript. It talks to a Rust backend through Tauri commands, and a small Swift helper does the work that needs Apple frameworks: video frames, ImageIO formats, PDF page rendering and document layout. Each job gets an ID and a cancel token, runs off the main thread, and reports progress back to the window. Errors are reported per file along with the result, so one bad file never hides the rest of a batch.
 
 <details>
 <summary>Project layout</summary>
@@ -212,7 +210,7 @@ npm run fmt:rust            # cargo fmt
 npm run build               # type-check and build the interface
 ```
 
-The tests use real files and real macOS tools. They cover image conversion (including HEIC, AVIF and TIFF), every PDF operation, a real video-to-GIF run, document and spreadsheet round trips, archive round trips for every format it can create, and unpacking RAR, ISO, CPIO and PKG. They also cover the awkward cases: corrupt and oversized inputs, path traversal and symlink attacks on unpacking, archive bombs, conflicts and cancellation.
+The tests use real files and real macOS tools. They cover image conversion (including HEIC, AVIF and TIFF), every PDF operation, a real video-to-GIF run, document and spreadsheet round trips, archive round trips for every format it can create, and unpacking RAR, ISO, CPIO and PKG. They also cover the cases most likely to go wrong: corrupt and oversized inputs, path traversal and symlink attacks on unpacking, archive bombs, conflicts and cancellation.
 
 ### Releasing
 
